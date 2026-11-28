@@ -46,3 +46,12 @@ describe('reenviar los envíos con error', () => {
         expect(dos.repo.save).not.toHaveBeenCalled();
     });
 });
+
+describe('aprobar un descuento que Mercado Libre rechazó antes', () => {
+    it('borra el rechazo anotado para que se vuelva a intentar', async () => {
+        const enlace: any = { lastPromoSynced: 'x|69.9|2026-11-28|2026-12-11|2026-11-28' };
+        const service: any = new ChangeRequestsService({} as any, {} as any, {} as any, {} as any, { findOne: async () => enlace, save: async (e: any) => e } as any);
+        await service.aplicarDescuentoDeFalabella({ connection: { id: 'c1' }, marketplace: 'mercadolibre' }, { id: 'p1' }, { precio: 69.9, desde: null, hasta: '2027-02-26' }, false);
+        expect(enlace.lastPromoSynced).toBeNull();
+    });
+});

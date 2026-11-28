@@ -10,6 +10,7 @@ import { ChangeRequestStatus, SyncChangeRequest } from './entities/sync-change-r
 import { MarketplaceConnection } from './entities/marketplace-connection.entity';
 import { ListingLink } from './entities/listing-link.entity';
 import { descuentoDeValor, valorDeDescuento } from './ripley/ripley-oferta';
+import { esRechazo } from './meli/descuento-meli';
 
 /** Cuántas pendientes y cuántas ya resueltas devuelve la lista. */
 const MAX_PENDIENTES = 2000;
@@ -392,6 +393,8 @@ export class ChangeRequestsService {
         enlace.salePriceOverride = precio as any;
         enlace.saleStartOverride = desde as any;
         enlace.saleEndOverride = hasta as any;
+        // Lo aprobó una persona: un rechazo anterior no impide volver a intentarlo.
+        if (esRechazo(enlace.lastPromoSynced)) enlace.lastPromoSynced = null as any;
         await this.listingLinkRepository!.save(enlace);
         return quitar;
     }

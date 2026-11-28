@@ -3309,6 +3309,8 @@ export class SyncService implements OnModuleInit {
             link.salePriceOverride = precio as any;
             link.saleStartOverride = inicio as any;
             link.saleEndOverride = fin as any;
+            // Lo pide una persona: un rechazo anterior no impide volver a intentarlo.
+            if (esRechazo(link.lastPromoSynced)) link.lastPromoSynced = null;
             await this.listingLinkRepository.save(link);
             // Falabella no quita un descuento ya enviado desde aquí; Mercado Libre y WooCommerce sí: el siguiente envío lo retira.
             if (precio === null && link.marketplace === 'falabella') return { message: 'Descuento propio quitado de Synkro. Si ya estaba en Falabella, quítalo también desde el Seller Center.' };
