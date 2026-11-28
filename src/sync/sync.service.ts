@@ -3103,7 +3103,7 @@ export class SyncService implements OnModuleInit {
      * Updates local stock/price and enqueues a push to every marketplace
      * where the product is published.
      */
-    async updateInventory(scope: SyncScope, productId: string, dto: UpdateInventoryDto) {
+    async updateInventory(scope: SyncScope, productId: string, dto: UpdateInventoryDto, opciones: { siempreRevision?: boolean } = {}) {
         if (dto.stock === undefined && dto.price === undefined) {
             throw new BadRequestException('Envía al menos stock o price.');
         }
@@ -3123,7 +3123,8 @@ export class SyncService implements OnModuleInit {
 
         // Modo revisión: el cambio espera aprobación y no toca ni el producto
         // ni los canales. Sin canales publicados no hay nada que revisar.
-        if (links.length && (await this.changeRequests.isReviewMode(scope.storeId))) {
+        // `siempreRevision` (lo que pide un asistente por el MCP) espera aprobación aunque la tienda tenga el modo revisión apagado.
+        if (links.length && (opciones.siempreRevision || (await this.changeRequests.isReviewMode(scope.storeId)))) {
             const solicitudes = await this.changeRequests.createFromInventory(
                 scope,
                 product,

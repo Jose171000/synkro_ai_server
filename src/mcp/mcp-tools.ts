@@ -10,6 +10,7 @@ import type { ChangeRequestsService } from '../sync/change-requests.service';
 import type { ProductGroupsService } from '../products/product-groups.service';
 import type { UploadService } from '../upload/upload.service';
 import type { SubidaDeFotosService } from './subida-fotos.service';
+import type { SyncService } from '../sync/sync.service';
 
 /** Los servicios que usan las herramientas: los mismos que usa la app, sin copias. */
 export interface ServiciosMcp {
@@ -23,6 +24,7 @@ export interface ServiciosMcp {
     groups: ProductGroupsService;
     upload: UploadService;
     fotos: SubidaDeFotosService;
+    sync: SyncService;
 }
 
 /**

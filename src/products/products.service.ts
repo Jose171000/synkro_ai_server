@@ -672,6 +672,24 @@ export class ProductsService {
         return { name: propio.name, groupId, vinculado: vinculos > 0 };
     }
 
+    /** El precio, el stock y los vínculos con canales de un producto, para decidir cómo cambiar su inventario desde el MCP. */
+    async estadoParaCambiarInventario(id: string, userId: string, storeId: string) {
+        const product = await this.buscarProducto(id, userId, storeId);
+        const links = await this.productRepository.manager.find(ListingLink, { where: { product: { id: product.id } }, relations: { connection: { store: true } } });
+        return {
+            name: product.name,
+            sku: product.sku,
+            price: product.price != null ? Number(product.price) : null,
+            stock: product.stock,
+            vinculos: links.map((l) => ({
+                marketplace: l.marketplace,
+                estado: l.syncStatus as string,
+                deLaTienda: l.connection?.store?.id === storeId,
+                precioPropio: l.priceOverride != null && Number(l.priceOverride) > 0 ? Number(l.priceOverride) : null,
+            })),
+        };
+    }
+
     /** ¿Ya se intentó publicar este producto en algún canal? Desde ahí su SKU no se cambia. */
     private async tienePublicaciones(productId: string): Promise<boolean> {
         return (await this.productRepository.manager.count(ListingLink, { where: { product: { id: productId } } })) > 0;

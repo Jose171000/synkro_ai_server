@@ -13,6 +13,7 @@ import { UploadService } from '../upload/upload.service';
 import { aTexto, HERRAMIENTAS, HerramientaMcp, ServiciosMcp } from './mcp-tools';
 import { HERRAMIENTAS_DE_ESCRITURA, HERRAMIENTAS_DE_FOTOS, HerramientaDeEscritura } from './mcp-write-tools';
 import { SubidaDeFotosService } from './subida-fotos.service';
+import { SyncService } from '../sync/sync.service';
 import { McpEscriturasService } from './mcp-escrituras.service';
 
 /** La clave que llega como `Authorization: Bearer syk_...`. */
@@ -45,8 +46,9 @@ export class McpService {
         upload: UploadService,
         private readonly escrituras: McpEscriturasService,
         fotos: SubidaDeFotosService,
+        sync: SyncService,
     ) {
-        this.servicios = { products, orders, overview, dashboard, reports, changes, groups, upload, fotos };
+        this.servicios = { products, orders, overview, dashboard, reports, changes, groups, upload, fotos, sync };
     }
 
     autenticar(cabecera: string | undefined) {

@@ -5,11 +5,11 @@ import { PERMISOS } from '../stores/permissions';
 const TODOS = [...PERMISOS];
 
 describe('permisos de una clave del MCP', () => {
-    it('de escritura solo permite productos.editar', () => {
-        for (const p of ['inventario.editar', 'canales.publicar', 'cambios.aprobar', 'productos.eliminar']) {
+    it('de escritura solo permite productos e inventario', () => {
+        for (const p of ['canales.publicar', 'cambios.aprobar', 'productos.eliminar']) {
             expect(() => permisosParaClave([p], TODOS)).toThrow(BadRequestException);
         }
-        expect(PERMISOS_MCP.filter((p) => !p.endsWith('.ver') && p !== 'ventas.contacto')).toEqual(['productos.editar']);
+        expect(PERMISOS_MCP.filter((p) => !p.endsWith('.ver') && p !== 'ventas.contacto')).toEqual(['productos.editar', 'inventario.editar']);
     });
 
     it('por defecto no lleva contacto de clientes ni costos', () => {
@@ -35,7 +35,7 @@ describe('permisos de una clave del MCP', () => {
     it('los permisos efectivos son la intersección con los de quien la creó, siempre de lectura', () => {
         expect(permisosEfectivosDeClave(['productos.ver', 'ventas.ver'], ['productos.ver'])).toEqual(['productos.ver']);
         // Aunque una fila guardada llevara un permiso de escritura, nunca llega a ser efectivo.
-        expect(permisosEfectivosDeClave(['productos.ver', 'inventario.editar'], TODOS)).toEqual(['productos.ver']);
+        expect(permisosEfectivosDeClave(['productos.ver', 'cambios.aprobar', 'canales.publicar'], TODOS)).toEqual(['productos.ver']);
     });
 });
 
@@ -111,6 +111,15 @@ describe('ApiKeysService.autenticar', () => {
         const a = await servicio.autenticar(CLAVE);
         expect(a.permissions.includes('productos.editar')).toBe(puede);
         expect(a.permissions).toContain('productos.ver');
+    });
+
+    it.each([
+        ['con la sección Marketplaces', ['marketplaces'], true],
+        ['sin la sección Marketplaces', ['products'], false],
+    ])('cambiar inventario exige que su creador siga %s', async (_n, allowedSections, puede) => {
+        const { servicio } = montar({ fila: fila({ permissions: ['productos.ver', 'inventario.editar'] }), usuario: { role: 'user', allowedSections, isActive: true } });
+        const a = await servicio.autenticar(CLAVE);
+        expect(a.permissions.includes('inventario.editar')).toBe(puede);
     });
 
     it('acepta una clave válida y devuelve la tienda y los permisos efectivos', async () => {

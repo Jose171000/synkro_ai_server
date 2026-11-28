@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, HttpException } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccesoMcp } from './api-keys.service';
 import { descargarImagenes } from './imagenes-seguras';
@@ -6,7 +6,8 @@ import type { HerramientaMcp, ServiciosMcp } from './mcp-tools';
 
 /**
  * Herramientas que CAMBIAN datos. Solo en el MCP de tienda (el de plataforma es de lectura), solo con claves que lleven el
- * permiso, y ninguna envía nada a un canal de venta: crean productos y editan los que todavía no están vinculados a ninguno.
+ * permiso, y ninguna envía nada a un canal de venta por sí sola: crean productos, editan los que no están vinculados a ningún
+ * canal, y los cambios de precio y stock de lo publicado quedan pendientes de que una persona los apruebe.
  */
 export interface HerramientaDeEscritura extends HerramientaMcp {
     escribe: true;
@@ -19,6 +20,7 @@ export interface HerramientaDeEscritura extends HerramientaMcp {
 export const MAX_FOTOS_POR_PRODUCTO = 8;
 export const MAX_FOTOS_POR_LLAMADA = 30;
 export const MAX_VARIANTES_POR_LLAMADA = 50;
+export const MAX_CAMBIOS_DE_INVENTARIO = 20;
 
 const texto = (max: number) => z.string().trim().min(1).max(max);
 const precio = z.number().min(0).max(10_000_000);
@@ -82,6 +84,40 @@ async function exigirSinPublicar({ products }: ServiciosMcp, a: AccesoMcp, id: s
     return estado;
 }
 
+/**
+ * El precio y el stock de UN producto. Publicado: queda como solicitud pendiente, siempre, aunque la tienda no use el modo
+ * revisión. Sin ningún vínculo con canales: se guarda. En cualquier otra situación (publicándose, con error, en otra tienda)
+ * no se toca.
+ */
+async function cambiarInventario(servicios: ServiciosMcp, a: AccesoMcp, cambio: { id: string; price?: number; stock?: number }) {
+    const p = await servicios.products.estadoParaCambiarInventario(cambio.id, a.userId, a.storeId);
+    const base = { id: cambio.id, sku: p.sku, name: p.name, antes: { price: p.price, stock: p.stock } };
+    const dto = {
+        ...(cambio.price !== undefined && cambio.price !== p.price ? { price: cambio.price } : {}),
+        ...(cambio.stock !== undefined && cambio.stock !== p.stock ? { stock: cambio.stock } : {}),
+    };
+    if (!Object.keys(dto).length) return { ...base, resultado: 'sin cambios', detalle: 'Ya tiene esos valores.' };
+
+    const activos = p.vinculos.filter((v) => v.deLaTienda && ['published', 'paused'].includes(v.estado));
+    if (!activos.length && p.vinculos.some((v) => v.estado !== 'removed')) {
+        return { ...base, resultado: 'no se hizo', detalle: 'Se está publicando, tiene un error en un canal o está en otra tienda: revísalo y cámbialo en la app.' };
+    }
+
+    const r: any = await servicios.sync.updateInventory(scope(a), cambio.id, dto, { siempreRevision: true });
+    if (!activos.length) return { ...base, resultado: 'aplicado', pedido: dto, detalle: 'No está en ningún canal: quedó guardado.' };
+
+    const conPrecioPropio = dto.price !== undefined ? activos.filter((v) => v.precioPropio !== null) : [];
+    return {
+        ...base,
+        resultado: 'pendiente de aprobación',
+        pedido: dto,
+        solicitudes: r.pending ?? 0,
+        canales: [...new Set(activos.map((v) => v.marketplace))],
+        detalle: 'Todavía NO cambió nada: una persona debe aprobarlo en Marketplaces → Revisión.',
+        ...(conPrecioPropio.length ? { aviso: `Tienen precio propio y no tomarán el nuevo: ${conPrecioPropio.map((v) => `${v.marketplace} (${v.precioPropio})`).join(', ')}.` } : {}),
+    };
+}
+
 /** Consultar lo subido con un enlace. No cambia nada, pero solo sirve a quien puede crear productos. */
 export const HERRAMIENTAS_DE_FOTOS: HerramientaMcp[] = [
     {
@@ -98,6 +134,37 @@ export const HERRAMIENTAS_DE_FOTOS: HerramientaMcp[] = [
 ];
 
 export const HERRAMIENTAS_DE_ESCRITURA: HerramientaDeEscritura[] = [
+    {
+        name: 'cambiar_precio_y_stock',
+        title: 'Cambiar precio y stock',
+        description: 'Cambia precio y/o stock de hasta 20 productos o variantes. Lo publicado queda PENDIENTE de aprobación en la app (no llega al canal hasta que una persona lo apruebe); lo que no está en ningún canal se guarda de inmediato. Confirma los valores exactos con la persona antes de llamar y cuéntale qué quedó pendiente.',
+        permiso: 'inventario.editar',
+        escribe: true,
+        input: {
+            cambios: z.array(z.object({
+                id: z.string().uuid().describe('El id del producto o de la variante.'),
+                price: z.number().positive().max(10_000_000).optional(),
+                stock: stock.optional(),
+            })).min(1).max(MAX_CAMBIOS_DE_INVENTARIO),
+        },
+        resumen: (x) => ({ productos: x.cambios.length, cambios: x.cambios.map((c: any) => ({ id: c.id, price: c.price, stock: c.stock })) }),
+        async ejecutar(servicios, a, args) {
+            const cambios: { id: string; price?: number; stock?: number }[] = args.cambios;
+            if (cambios.some((c) => c.price === undefined && c.stock === undefined)) throw new BadRequestException('Cada cambio necesita price o stock.');
+            if (new Set(cambios.map((c) => c.id)).size !== cambios.length) throw new BadRequestException('Hay un producto repetido en la lista.');
+            const resultados: any[] = [];
+            // Uno por uno: el que falle no frena a los demás y se dice cuál fue.
+            for (const cambio of cambios) {
+                try {
+                    resultados.push(await cambiarInventario(servicios, a, cambio));
+                } catch (error: any) {
+                    if (!(error instanceof HttpException)) throw error;
+                    resultados.push({ id: cambio.id, resultado: 'no se hizo', detalle: error.message });
+                }
+            }
+            return { resultados };
+        },
+    },
     {
         name: 'crear_enlace_para_fotos',
         title: 'Enlace para subir fotos',

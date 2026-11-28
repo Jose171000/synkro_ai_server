@@ -2,7 +2,7 @@ import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundEx
 import { InjectRepository } from '@nestjs/typeorm';
 import { createHash, randomBytes } from 'crypto';
 import { IsNull, Repository } from 'typeorm';
-import { canAccessSection } from '../common/app-sections';
+import { AppSection, canAccessSection } from '../common/app-sections';
 import { cerrarDependencias, Permiso, PERMISOS } from '../stores/permissions';
 import { StoresService } from '../stores/stores.service';
 import { User } from '../users/entities/user.entity';
@@ -11,10 +11,14 @@ import { StoreApiKey } from './entities/store-api-key.entity';
 import { esPermisoPlataforma, PERMISOS_PLATAFORMA, PERMISOS_PLATAFORMA_POR_DEFECTO, PermisoPlataforma } from './permisos-plataforma';
 
 /**
- * Lo único que una clave del MCP de tienda puede llevar. La única escritura es `productos.editar` (crear productos y editar
- * los que no están en ningún canal); ninguna clave puede publicar, cambiar inventario, aprobar ni borrar (docs/mcp.md).
+ * Lo único que una clave del MCP de tienda puede llevar. Escrituras: `productos.editar` (crear productos y editar los que no
+ * están en ningún canal) e `inventario.editar` (precio y stock; lo publicado queda pendiente de aprobación). Ninguna clave
+ * puede publicar, aprobar ni borrar (docs/mcp.md).
  */
-export const PERMISOS_MCP: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'ventas.contacto', 'analiticas.ver', 'costos.ver', 'productos.editar'];
+export const PERMISOS_MCP: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'ventas.contacto', 'analiticas.ver', 'costos.ver', 'productos.editar', 'inventario.editar'];
+
+/** La sección de la app que quien creó la clave debe conservar para que esta pueda escribir, como en la app. */
+const SECCION_DE_ESCRITURA: Partial<Record<Permiso, AppSection>> = { 'productos.editar': 'products', 'inventario.editar': 'marketplaces' };
 
 /** Lo que lleva una clave de tienda si no se dice otra cosa: solo lectura, sin datos de contacto de clientes ni costos. */
 export const PERMISOS_MCP_POR_DEFECTO: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'analiticas.ver'];
@@ -206,10 +210,7 @@ export class ApiKeysService {
 
         // Si su creador ya no puede ver nada de lo que la clave pedía, no hay nada que ofrecer: se dice claro en vez de callar.
         let permissions = permisosEfectivosDeClave(fila.permissions, acceso.permissions);
-        // Escribir exige además que la cuenta de quien creó la clave conserve la sección Productos, como en la app.
-        if (permissions.includes('productos.editar') && !(await this.tieneSeccionProductos(fila.createdBy.id))) {
-            permissions = permissions.filter((p) => p !== 'productos.editar');
-        }
+        if (permissions.some((p) => SECCION_DE_ESCRITURA[p])) permissions = await this.conSeccion(fila.createdBy.id, permissions);
         if (!permissions.length) throw new ForbiddenException('Esta clave ya no tiene permisos: quien la creó perdió acceso a lo que permitía.');
 
         this.anotarUso(fila);
@@ -224,9 +225,11 @@ export class ApiKeysService {
         };
     }
 
-    private async tieneSeccionProductos(userId: string): Promise<boolean> {
+    /** Quita los permisos de escritura cuya sección la cuenta del creador ya no tiene. */
+    private async conSeccion(userId: string, permisos: Permiso[]): Promise<Permiso[]> {
         const user = await this.users.findOne({ where: { id: userId }, select: { id: true, role: true, allowedSections: true, isActive: true } });
-        return !!user && user.isActive !== false && (user.role === UserRole.ADMIN || canAccessSection(user.allowedSections, 'products'));
+        const puede = (seccion: AppSection) => !!user && user.isActive !== false && (user.role === UserRole.ADMIN || canAccessSection(user.allowedSections, seccion));
+        return permisos.filter((p) => !SECCION_DE_ESCRITURA[p] || puede(SECCION_DE_ESCRITURA[p]!));
     }
 
     // ── Claves de plataforma (superadmin) ────────────────────────

@@ -118,14 +118,16 @@ describe('fotos por enlace', () => {
 });
 
 describe('herramientas de escritura', () => {
-    it('todas exigen productos.editar, que no va por defecto, y ninguna está en el MCP de plataforma', () => {
-        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
+    it('cada una exige su permiso de escritura, ninguno va por defecto, y ninguna está en el MCP de plataforma', () => {
+        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
         for (const h of HERRAMIENTAS_DE_ESCRITURA) {
-            expect(h.permiso).toBe('productos.editar');
+            expect(h.permiso).toBe(h.name === 'cambiar_precio_y_stock' ? 'inventario.editar' : 'productos.editar');
             expect(h.escribe).toBe(true);
         }
         expect(PERMISOS_MCP).toContain('productos.editar');
         expect(PERMISOS_MCP_POR_DEFECTO).not.toContain('productos.editar');
+        expect(PERMISOS_MCP_POR_DEFECTO).not.toContain('inventario.editar');
+        expect(PERMISOS_MCP).not.toContain('cambios.aprobar');
         const dePlataforma = HERRAMIENTAS_DE_TIENDA_EN_PLATAFORMA.map((h) => h.original);
         expect(dePlataforma).toEqual(HERRAMIENTAS);
         expect(dePlataforma.some((h: any) => h.escribe)).toBe(false);
@@ -134,7 +136,7 @@ describe('herramientas de escritura', () => {
     async function conectar(permissions: string[], servicios: any) {
         const redis = redisFalso();
         const registro = registroFalso();
-        const mcp = new McpService({} as any, servicios.products, {} as any, {} as any, {} as any, {} as any, {} as any, servicios.groups, servicios.upload, new McpEscriturasService(redis as any, registro as any), servicios.fotos ?? ({ yaSubidas: async () => new Set() } as any));
+        const mcp = new McpService({} as any, servicios.products, {} as any, {} as any, {} as any, {} as any, {} as any, servicios.groups, servicios.upload, new McpEscriturasService(redis as any, registro as any), servicios.fotos ?? ({ yaSubidas: async () => new Set() } as any), servicios.sync);
         const [a, b] = InMemoryTransport.createLinkedPair();
         await mcp.crearServidor({ ...acceso, permissions }).connect(a);
         const cliente = new Client({ name: 'test', version: '1' });
@@ -177,6 +179,77 @@ describe('herramientas de escritura', () => {
         const { cliente } = await conectar(['productos.editar'], { products });
         await cliente.callTool({ name: 'generar_contenido_ia', arguments: { id: '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d7e' } });
         expect(generateAIContent.mock.calls[0][2]).toEqual({ soloVacio: true });
+    });
+
+    describe('precio y stock', () => {
+        const ID = (n: number) => `3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d7${n}`;
+        const vinculo = (extra: any = {}) => ({ marketplace: 'falabella', estado: 'published', deLaTienda: true, precioPropio: null, ...extra });
+        const montarInventario = (vinculos: any[]) => {
+            const updateInventory = jest.fn().mockResolvedValue({ pending: 2 });
+            const products = { estadoParaCambiarInventario: jest.fn().mockResolvedValue({ name: 'X', sku: 'S', price: 10, stock: 5, vinculos }) };
+            return { updateInventory, servicios: { products, sync: { updateInventory } } };
+        };
+        const llamar = async (servicios: any, cambios: any[]) => {
+            const { cliente, registro } = await conectar(['inventario.editar'], servicios);
+            const r: any = await cliente.callTool({ name: 'cambiar_precio_y_stock', arguments: { cambios } });
+            return { r, registro, datos: r.isError ? null : JSON.parse(texto(r)).resultados };
+        };
+
+        it('lo publicado queda pendiente: se pide SIEMPRE en revisión y se avisa de los precios propios', async () => {
+            const { updateInventory, servicios } = montarInventario([vinculo(), vinculo({ marketplace: 'mercadolibre', precioPropio: 30 })]);
+            const { datos, registro } = await llamar(servicios, [{ id: ID(1), price: 20 }]);
+            expect(updateInventory).toHaveBeenCalledWith({ userId: 'u1', storeId: 's1' }, ID(1), { price: 20 }, { siempreRevision: true });
+            expect(datos[0]).toMatchObject({ resultado: 'pendiente de aprobación', solicitudes: 2, canales: ['falabella', 'mercadolibre'] });
+            expect(datos[0].aviso).toMatch(/mercadolibre \(30\)/);
+            expect(registro.filas[0].resumen).toMatchObject({ productos: 1, cambios: [{ id: ID(1), price: 20 }] });
+        });
+
+        it('lo que no está en ningún canal se guarda', async () => {
+            const { updateInventory, servicios } = montarInventario([vinculo({ estado: 'removed' })]);
+            const { datos } = await llamar(servicios, [{ id: ID(1), stock: 0 }]);
+            expect(updateInventory).toHaveBeenCalledWith(expect.anything(), ID(1), { stock: 0 }, { siempreRevision: true });
+            expect(datos[0].resultado).toBe('aplicado');
+        });
+
+        it.each([
+            ['publicándose', vinculo({ estado: 'pending' })],
+            ['con error', vinculo({ estado: 'error' })],
+            ['publicado desde otra tienda', vinculo({ deLaTienda: false })],
+        ])('no toca un producto %s', async (_n, v) => {
+            const { updateInventory, servicios } = montarInventario([v]);
+            const { datos } = await llamar(servicios, [{ id: ID(1), price: 20 }]);
+            expect(datos[0].resultado).toBe('no se hizo');
+            expect(updateInventory).not.toHaveBeenCalled();
+        });
+
+        it('sin cambios no llama a nada y solo manda lo que cambia', async () => {
+            const { updateInventory, servicios } = montarInventario([vinculo()]);
+            const { datos } = await llamar(servicios, [{ id: ID(1), price: 10, stock: 5 }, { id: ID(2), price: 10, stock: 8 }]);
+            expect(datos[0].resultado).toBe('sin cambios');
+            expect(updateInventory).toHaveBeenCalledTimes(1);
+            expect(updateInventory.mock.calls[0][2]).toEqual({ stock: 8 });
+        });
+
+        it.each([
+            ['precio cero', [{ id: ID(1), price: 0 }]],
+            ['stock negativo', [{ id: ID(1), stock: -1 }]],
+            ['sin precio ni stock', [{ id: ID(1) }]],
+            ['producto repetido', [{ id: ID(1), stock: 1 }, { id: ID(1), stock: 2 }]],
+            ['más de 20', Array.from({ length: 21 }, (_, i) => ({ id: `3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d${10 + i}`, stock: 1 }))],
+        ])('rechaza %s', async (_n, cambios) => {
+            const { updateInventory, servicios } = montarInventario([vinculo()]);
+            const { r } = await llamar(servicios, cambios);
+            expect(r.isError).toBe(true);
+            expect(updateInventory).not.toHaveBeenCalled();
+        });
+
+        it('una clave de productos no puede cambiar precios', async () => {
+            const { updateInventory, servicios } = montarInventario([vinculo()]);
+            const { cliente } = await conectar(['productos.editar'], servicios);
+            const r: any = await cliente.callTool({ name: 'cambiar_precio_y_stock', arguments: { cambios: [{ id: ID(1), price: 1 }] } });
+            expect(r.isError).toBe(true);
+            expect(updateInventory).not.toHaveBeenCalled();
+        });
     });
 
     it('crear con variantes no usa la IA y no acepta enlaces internos', async () => {

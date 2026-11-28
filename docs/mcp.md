@@ -1,7 +1,7 @@
 # MCP de Synkro
 
 Un servidor MCP dentro de la misma app: un asistente (Claude Desktop, Claude Code, Cursor…) puede **consultar** una tienda de Synkro y, si la clave lo permite, **crear productos**.
-Código: `src/mcp/`. Ninguna herramienta publica, cambia inventario, aprueba ni borra.
+Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios de precio y stock de lo publicado esperan aprobación.
 
 ## Estado
 
@@ -11,7 +11,7 @@ Código: `src/mcp/`. Ninguna herramienta publica, cambia inventario, aprueba ni 
 | 1b | MCP de plataforma para superadmins (`/mcp/admin`, claves `sya_`) y vista de todas las claves | **Hecha** (probada en producción con curl el 2026-11-24) |
 | 2 | Productos: crear (simples y con variantes), editar y completar con IA los que no están en ningún canal | **Hecha** (falta probarla con una clave real) |
 | 2b | Subir fotos desde el celular o la PC con un enlace de un solo uso | **Hecha** (falta probarla con una clave real) |
-| 3 | Inventario y precios, siempre dejando el cambio pendiente de aprobación | Pendiente |
+| 3 | Precio y stock, dejando lo publicado pendiente de aprobación | **Hecha** (falta probarla con una clave real). Descuentos: pendiente |
 | 4 | Canales: publicar, pausar, descuentos, con vista previa y confirmación | Pendiente |
 | 5 | Gestión: ventas manuales, CRM, cobros, registros | Pendiente |
 | — | OAuth (conectar con un clic, sin copiar claves) | Opcional |
@@ -43,7 +43,7 @@ Las gestiona **solo el dueño** de la tienda (se comprueba por rol, como el equi
 Reglas (`src/mcp/api-keys.service.ts`, fijadas con pruebas):
 
 * Se guarda solo el hash. El prefijo (`syk_` + 8 caracteres) sirve para reconocerla en la lista.
-* **Permisos posibles:** `productos.ver`, `canales.ver`, `ventas.ver`, `ventas.contacto`, `analiticas.ver`, `costos.ver` y una sola escritura, `productos.editar`. El resto se rechaza al crearla.
+* **Permisos posibles:** `productos.ver`, `canales.ver`, `ventas.ver`, `ventas.contacto`, `analiticas.ver`, `costos.ver` y dos escrituras, `productos.editar` e `inventario.editar`. El resto se rechaza al crearla.
 * **Por defecto** lleva `productos.ver`, `canales.ver`, `ventas.ver` y `analiticas.ver`: **sin datos de contacto de clientes ni costos**; hay que pedirlos a propósito.
 * No se le pueden dar permisos que quien la crea no tenga. Lo que falta para un permiso (`ventas.contacto` necesita `ventas.ver`) se agrega solo.
 * **Techo = su creador:** en cada llamada se vuelve a comprobar a quien la creó. Si lo sacan de la tienda o le bajan el rol, la clave pierde poder al instante.
@@ -86,6 +86,22 @@ ver_fotos_subidas(subidaId) → direcciones → crear_producto
 * Las fotos subidas se recuerdan 24 horas, solo para esa tienda. Las que no se usen quedan en Cloudinary.
 * Necesita `PUBLIC_API_URL` (o el dominio que da Railway).
 * Código: `subida-fotos.*`.
+
+## Precio y stock (fase 3)
+
+`cambiar_precio_y_stock`, con `inventario.editar` (no va por defecto; quien creó la clave debe conservar la sección Marketplaces). Hasta 20 productos o variantes por llamada.
+
+| Situación del producto | Qué pasa |
+|---|---|
+| Publicado o pausado en un canal de la tienda | **Solicitud pendiente**, aunque la tienda tenga el modo revisión apagado. Se aprueba en Marketplaces → Revisión |
+| Sin ningún vínculo con canales (o solo retirados) | Se guarda al momento |
+| Publicándose, con error, o publicado desde otra tienda | No se toca; se dice por qué |
+
+* Ninguna clave puede llevar `cambios.aprobar`: aprobar lo hace una persona.
+* El precio debe ser mayor que 0. Se avisa de las cuentas con precio propio, que no toman el nuevo.
+* Una solicitud nueva reemplaza a la pendiente anterior del mismo producto, cuenta y campo (como en la app).
+* Los descuentos no se pueden cambiar desde el MCP todavía.
+* Usa el mismo camino que la app (`SyncService.updateInventory` con `siempreRevision`).
 
 ## Herramientas de lectura
 
