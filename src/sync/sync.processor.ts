@@ -131,7 +131,18 @@ export class SyncProcessor extends WorkerHost {
                 try {
                     let result: any;
                     if (marketplace === 'mercadolibre') {
-                        await this.syncService.pushInventoryToMeli(productId, connectionId);
+                        const intento = Number(job.data.intentoDeDescuento ?? 0);
+                        const descuentoMeli = await this.syncService.pushInventoryToMeli(productId, connectionId, intento);
+                        if (descuentoMeli && descuentoMeli.reintentar) {
+                            // La solicitud sigue «aprobada» hasta saber cómo termina.
+                            await this.syncService.reintentarDescuentoMeli(job.data, intento + 1);
+                            return { status: 'reintento', message: descuentoMeli.motivo };
+                        }
+                        // Un cambio de descuento que no entró no puede quedar como «Enviado».
+                        if (descuentoMeli && descuentoMeli.motivo && conDescuento && changeRequestId) {
+                            await this.changeRequests.markResult(changeRequestId, false, descuentoMeli.motivo);
+                            return { status: 'error', message: descuentoMeli.motivo };
+                        }
                         result = { status: 'synced' };
                     } else if (marketplace === 'falabella') {
                         result = await this.syncService.pushInventoryToFalabella(productId, connectionId);

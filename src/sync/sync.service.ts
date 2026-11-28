@@ -131,6 +131,13 @@ export interface OpcionesDeEnvio {
 
 const sku0 = (f: { SellerSku?: string }) => String(f.SellerSku ?? '').trim();
 
+/** Cómo quedó el descuento al enviar a Mercado Libre: sin nada, no se pudo aplicar (`motivo`) o hay que volver a intentarlo. */
+export interface ResultadoDelDescuento { motivo?: string; reintentar?: boolean }
+
+/** Tras quitar un descuento, Mercado Libre tarda un rato en admitir el nuevo: cuánto se espera antes de cada reintento. */
+export const ESPERAS_DE_DESCUENTO_MELI_MS = [60_000, 3 * 60_000, 10 * 60_000, 30 * 60_000];
+const PAUSA_TRAS_QUITAR_DESCUENTO_MS = process.env.NODE_ENV === 'test' ? 0 : 5_000;
+
 /** Lo que se muestra cuando Mercado Libre responde que la publicación no es candidata a un descuento. */
 const MENSAJE_DESCUENTO_RECHAZADO_MELI = 'Descuento no aplicado en Mercado Libre: respondió que esta publicación no es candidata a descuentos (suele deberse a la reputación de la cuenta). Se vuelve a intentar en unos días.';
 
@@ -3362,7 +3369,7 @@ export class SyncService implements OnModuleInit {
     }
 
     /** Executed by the queue processor: pushes current stock/price to Mercado Libre. */
-    async pushInventoryToMeli(productId: string, connectionId?: string): Promise<void> {
+    async pushInventoryToMeli(productId: string, connectionId?: string, intentoDeDescuento = 0): Promise<ResultadoDelDescuento | void> {
         const product = await this.productRepository.findOne({ where: { id: productId } });
         const link = await this.listingLinkRepository.findOne({
             where: {
@@ -3376,6 +3383,7 @@ export class SyncService implements OnModuleInit {
         if (!product || !link || !link.connection) return;
         if (link.pausedByUser) return; // pausada por el usuario: no se toca hasta que la reanude
 
+        let descuento: ResultadoDelDescuento = {};
         try {
             const connection = await this.getValidConnectionById(link.connection.id);
             // Con variantes, Mercado Libre pide stock y precio de CADA variante:
@@ -3395,13 +3403,19 @@ export class SyncService implements OnModuleInit {
             link.lastPriceSynced = precio as any;
             link.lastSyncedAt = new Date();
             link.lastError = null as any;
-            await this.sincronizarDescuentoMeli(connection.accessToken, link, product, Number(precio));
+            descuento = await this.sincronizarDescuentoMeli(connection.accessToken, link, product, Number(precio), intentoDeDescuento);
         } catch (error: any) {
             link.lastError = this.describeApiError(error);
             await this.listingLinkRepository.save(link);
             throw error;
         }
         await this.listingLinkRepository.save(link);
+        return descuento;
+    }
+
+    /** Vuelve a mandar más tarde un descuento que Mercado Libre aún no admitía. */
+    async reintentarDescuentoMeli(datos: Record<string, any>, intento: number): Promise<void> {
+        await this.syncQueue.add('inventory', { ...datos, intentoDeDescuento: intento }, { delay: ESPERAS_DE_DESCUENTO_MELI_MS[intento - 1] ?? ESPERAS_DE_DESCUENTO_MELI_MS.at(-1) });
     }
 
     /**
@@ -3409,9 +3423,11 @@ export class SyncService implements OnModuleInit {
      * Un descuento largo se reparte en promociones de hasta 14 días; esto crea la del día y el repaso diario pasa a la siguiente.
      * Nunca hace fallar el envío de stock y precio: si el descuento no entra, se deja el motivo en el enlace.
      */
-    private async sincronizarDescuentoMeli(accessToken: string, link: ListingLink, product: Product, precio: number): Promise<void> {
-        if (!promosMeliActivas() || !link.externalId) return;
+    private async sincronizarDescuentoMeli(accessToken: string, link: ListingLink, product: Product, precio: number, intento = 0): Promise<ResultadoDelDescuento> {
+        if (!promosMeliActivas() || !link.externalId) return {};
         let firmaIntentada: string | null = null;
+        // Se acaba de quitar el descuento anterior (en este envío o en el que programó este reintento).
+        let trasQuitar = intento > 0;
         try {
             const precios = preciosParaCanal(product, link);
             // Lo que Mercado Libre ya muestra por su cuenta no es del descuento general: no se toca.
@@ -3419,7 +3435,7 @@ export class SyncService implements OnModuleInit {
             const plan = planDeDescuentoMeli({ precio, promo, ultima: link.lastPromoSynced, hoy: hoyEnLima(), maxDias: maxDiasPromoMeli() });
             if (plan.tipo === 'nada') {
                 // Mercado Libre ya rechazó este descuento: el aviso se mantiene a la vista aunque el envío de stock y precio lo haya limpiado.
-                if (plan.rechazada) link.lastError = MENSAJE_DESCUENTO_RECHAZADO_MELI;
+                if (plan.rechazada) { link.lastError = MENSAJE_DESCUENTO_RECHAZADO_MELI; return { motivo: MENSAJE_DESCUENTO_RECHAZADO_MELI }; }
                 // Sin descuento que aplicar, un rechazo anotado ya no tiene sentido: se limpia (y con él, el aviso).
                 else if (!promo && esRechazo(link.lastPromoSynced)) link.lastPromoSynced = null;
                 // La promoción ya puesta sigue en curso: se anota su precio (el tablero lo muestra tachado) sin depender de la lectura del listado.
@@ -3427,39 +3443,66 @@ export class SyncService implements OnModuleInit {
                     const enCurso = precioDeLaPromocionActiva(link.lastPromoSynced, hoyEnLima());
                     if (enCurso !== null) link.salePrice = enCurso as any;
                 }
-                return;
+                return {};
             }
             if (plan.tipo === 'poner') firmaIntentada = plan.firma;
 
             if (plan.tipo === 'poner' && link.variationId) {
                 // Las variantes comparten la publicación: si otra ya tiene este mismo tramo, no se repite.
                 const hermana = await this.listingLinkRepository.findOne({ where: { marketplace: 'mercadolibre', externalId: link.externalId, lastPromoSynced: plan.firma } });
-                if (hermana && hermana.id !== link.id) { link.lastPromoSynced = plan.firma; return; }
+                if (hermana && hermana.id !== link.id) { link.lastPromoSynced = plan.firma; return {}; }
             }
             if (plan.tipo === 'quitar' || ('quitarAntes' in plan && plan.quitarAntes)) {
                 await this.meliApi.quitarDescuento(accessToken, link.externalId);
+                // El anterior ya no está: si lo siguiente falla, no se puede dar por puesto.
+                link.lastPromoSynced = null;
+                link.salePrice = null as any;
+                trasQuitar = true;
             }
             if (plan.tipo === 'poner') {
-                await this.meliApi.aplicarDescuento(accessToken, link.externalId, { dealPrice: plan.dealPrice, desde: plan.desde, hasta: plan.hasta });
+                const nuevo = { dealPrice: plan.dealPrice, desde: plan.desde, hasta: plan.hasta };
+                try {
+                    await this.meliApi.aplicarDescuento(accessToken, link.externalId, nuevo);
+                } catch (error: any) {
+                    if (!trasQuitar || !this.sinCandidatos(error)) throw error;
+                    await new Promise((listo) => setTimeout(listo, PAUSA_TRAS_QUITAR_DESCUENTO_MS));
+                    await this.meliApi.aplicarDescuento(accessToken, link.externalId, nuevo);
+                }
                 link.lastPromoSynced = plan.firma;
                 // Ya en curso: el tablero lo muestra con el precio regular tachado, como en los demás canales.
                 link.salePrice = (plan.desde <= hoyEnLima() ? plan.dealPrice : null) as any;
             } else {
                 link.lastPromoSynced = null;
                 link.salePrice = null as any;
-                if (plan.tipo === 'omitir') link.lastError = `Descuento no aplicado en Mercado Libre: ${plan.motivo}`.slice(0, 300);
+                if (plan.tipo === 'omitir') {
+                    link.lastError = `Descuento no aplicado en Mercado Libre: ${plan.motivo}`.slice(0, 300);
+                    return { motivo: link.lastError! };
+                }
             }
+            return {};
         } catch (error: any) {
             console.warn(`[Sync] Descuento de Mercado Libre (${link.externalId}): ${error?.message}`);
-            if (/No candidates found/i.test(String(error?.message ?? error?.response?.data?.message ?? ''))) {
+            if (this.sinCandidatos(error) && trasQuitar && intento < ESPERAS_DE_DESCUENTO_MELI_MS.length) {
+                link.lastError = 'Se quitó el descuento anterior y Mercado Libre aún no admite el nuevo: se vuelve a enviar solo en unos minutos.';
+                return { motivo: link.lastError!, reintentar: true };
+            }
+            if (this.sinCandidatos(error)) {
                 // La publicación no es candidata a descuentos: se anota para no insistir cada día.
                 if (firmaIntentada) link.lastPromoSynced = rechazoDe(firmaIntentada, hoyEnLima());
                 link.salePrice = null as any;
                 link.lastError = MENSAJE_DESCUENTO_RECHAZADO_MELI;
             } else {
-                link.lastError = `Descuento no aplicado en Mercado Libre: ${this.describeApiError(error)}`.slice(0, 300);
+                const motivo = this.describeApiError(error);
+                link.lastError = (/CREDIBILITY/i.test(motivo)
+                    ? 'Descuento no aplicado en Mercado Libre: no considera creíble ese precio con descuento frente al historial de la publicación. Prueba con un descuento menor.'
+                    : `Descuento no aplicado en Mercado Libre: ${motivo}`).slice(0, 300);
             }
+            return { motivo: link.lastError! };
         }
+    }
+
+    private sinCandidatos(error: any): boolean {
+        return /No candidates found/i.test(String(error?.message ?? '') + ' ' + String(error?.response?.data?.message ?? ''));
     }
 
     /**

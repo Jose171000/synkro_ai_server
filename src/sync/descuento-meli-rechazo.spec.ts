@@ -43,7 +43,7 @@ describe('descuento de Mercado Libre rechazado por «No candidates found»', () 
         expect(enlace.salePrice).toBe(165);
         // Un cambio que Mercado Libre rechaza deja la publicación sin descuento anotado.
         producto.salePrice = 200;
-        svc.meliApi.aplicarDescuento.mockRejectedValueOnce(new Error('No candidates found for item'));
+        svc.meliApi.aplicarDescuento.mockRejectedValue(new Error('No candidates found for item'));
         await svc.sincronizarDescuentoMeli('tok', enlace, producto, 350);
         expect(enlace.salePrice).toBeNull();
         // Quitar el descuento también lo limpia.
@@ -100,6 +100,33 @@ describe('descuento de Mercado Libre rechazado por «No candidates found»', () 
         await svc.sincronizarDescuentoMeli('tok', enlace, producto, 350);
         expect(enlace.lastPromoSynced).toBeNull();
         expect(enlace.lastError).toBe('Descuento no aplicado en Mercado Libre: timeout');
+    });
+
+    it('al cambiar un descuento puesto, el «sin candidatos» de justo después no es un rechazo: se reintenta y luego se aplica', async () => {
+        const { svc, producto, enlace } = armar();
+        enlace.lastPromoSynced = `100|${enDias(-1)}|${enDias(10)}`;
+        svc.meliApi.aplicarDescuento.mockRejectedValue(new Error('No candidates found for item'));
+        expect(await svc.sincronizarDescuentoMeli('tok', enlace, producto, 350)).toMatchObject({ reintentar: true });
+        expect(svc.meliApi.quitarDescuento).toHaveBeenCalled();
+        expect(enlace.lastPromoSynced).toBeNull();
+
+        // El reintento ya no tiene nada que quitar, pero sigue contando como «recién quitado».
+        expect(await svc.sincronizarDescuentoMeli('tok', enlace, producto, 350, 1)).toMatchObject({ reintentar: true });
+        expect(enlace.lastPromoSynced).toBeNull();
+        svc.meliApi.aplicarDescuento.mockResolvedValue(undefined);
+        expect(await svc.sincronizarDescuentoMeli('tok', enlace, producto, 350, 2)).toEqual({});
+        expect(enlace.salePrice).toBe(165);
+    });
+
+    it('agotados los reintentos se anota como rechazo, y un precio «no creíble» se explica', async () => {
+        const { svc, producto, enlace } = armar();
+        svc.meliApi.aplicarDescuento.mockRejectedValue(new Error('No candidates found for item'));
+        expect((await svc.sincronizarDescuentoMeli('tok', enlace, producto, 350, 4)).reintentar).toBeUndefined();
+        expect(enlace.lastPromoSynced).toMatch(/^x\|165\|/);
+
+        const otra = armar();
+        otra.svc.meliApi.aplicarDescuento.mockRejectedValue(new Error('ERROR_CREDIBILITY_DISCOUNTED_PRICE'));
+        expect((await otra.svc.sincronizarDescuentoMeli('tok', otra.enlace, otra.producto, 350)).motivo).toMatch(/no considera creíble/);
     });
 
     it('si cambia el descuento, se vuelve a intentar enseguida', async () => {
