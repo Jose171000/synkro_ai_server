@@ -1,3 +1,4 @@
+import { BLOQUEO_MELI, explicarBloqueoMeli } from './meli/moderacion-meli';
 import { modeloParaMeli } from './meli/modelo-meli';
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Inject, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -1603,6 +1604,9 @@ export class SyncService implements OnModuleInit {
         return Promise.all(ids.slice(0, max).map(async (id) => ({ id, path: await this.meliCategoryPath(id) })));
     }
 
+    /** La pone el módulo de IA: elige una categoría de Mercado Libre y comprueba que corresponda al producto. */
+    elegirCategoriaMeliConIA?: (product: Product) => Promise<{ id: string | null; motivo?: string }>;
+
     /**
      * Resolves a REAL category id for the configured site (e.g. MPE for Perú).
      * Prefers the one stored by AI Phase A; if it's missing or belongs to
@@ -1617,6 +1621,13 @@ export class SyncService implements OnModuleInit {
 
         if (stored && stored.startsWith(site)) {
             return stored;
+        }
+
+        // La que adivina Mercado Libre por el título se verifica: una categoría de otro tipo de producto acaba con la publicación bloqueada.
+        if (this.elegirCategoriaMeliConIA) {
+            const elegida = await this.elegirCategoriaMeliConIA(product);
+            if (elegida.id) return elegida.id;
+            throw new BadRequestException(`No encontré en Mercado Libre una categoría que corresponda a este producto (${elegida.motivo ?? 'ninguna candidata encaja'}). Elígela antes de publicar.`);
         }
 
         const title = (product.aiTitle || product.name).slice(0, 60);
@@ -5232,6 +5243,32 @@ export class SyncService implements OnModuleInit {
         await this.listingLinkRepository.save(enlace);
     }
 
+    /** Cuántas publicaciones bloqueadas se detallan en cada repaso: el resto queda para el siguiente. */
+    static readonly MAX_BLOQUEOS_POR_REPASO = 20;
+
+    /** Añade a las publicaciones bloqueadas por qué lo están (estado, motivo que dé Mercado Libre y categoría actual). */
+    private async explicarBloqueosMeli(accessToken: string, sellerId: string, enlaces: ListingLink[]): Promise<void> {
+        const sinDetalle = enlaces.filter((e) => e.syncStatus === 'error' && e.lastError === BLOQUEO_MELI && e.externalId).slice(0, SyncService.MAX_BLOQUEOS_POR_REPASO);
+        if (!sinDetalle.length) return;
+        try {
+            const { items } = await this.meliApi.getItems(accessToken, [...new Set(sinDetalle.map((e) => e.externalId))]);
+            for (const enlace of sinDetalle) {
+                const item: any = (items as any[]).find((i) => String(i?.id) === String(enlace.externalId));
+                if (!item) continue;
+                const infracciones = await this.meliApi.getInfractions(accessToken, sellerId, enlace.externalId).catch((error: any) => {
+                    console.warn(`[Sync] Moderaciones de ${enlace.externalId} no disponibles: ${this.describeApiError(error)}`);
+                    return null;
+                });
+                if (infracciones) console.log(`[Sync] Moderaciones de ${enlace.externalId}: ${JSON.stringify(infracciones).slice(0, 600)}`);
+                const categoria = item.category_id ? await this.meliCategoryPath(String(item.category_id)) : null;
+                enlace.lastError = explicarBloqueoMeli(item, infracciones, categoria);
+                await this.listingLinkRepository.save(enlace);
+            }
+        } catch (error: any) {
+            console.warn(`[Sync] No se pudo averiguar por qué Mercado Libre bloqueó publicaciones: ${error?.message}`);
+        }
+    }
+
     /** Copia a un enlace lo que Mercado Libre muestra hoy de la publicación. */
     private aplicarFilaMeli(enlace: ListingLink, fila: MeliListingRow): void {
         // Si el canal la muestra activa, alguien la reactivó directamente allí: deja de estar pausada por el usuario.
@@ -5251,7 +5288,8 @@ export class SyncService implements OnModuleInit {
         enlace.lastSyncedAt = new Date();
         // El aviso de «no es candidata a descuentos» no se borra con la lectura: sigue a la vista hasta que se vuelva a intentar o se quite el descuento.
         enlace.lastError = fila.status === 'error'
-            ? 'Mercado Libre bloqueó o suspendió la publicación.'
+            // Si ya se averiguó el detalle del bloqueo, la lectura del listado no lo borra.
+            ? (String(enlace.lastError ?? '').startsWith(BLOQUEO_MELI) ? enlace.lastError : BLOQUEO_MELI)
             : esRechazo(enlace.lastPromoSynced) ? MENSAJE_DESCUENTO_RECHAZADO_MELI : (null as any);
     }
 
@@ -5296,6 +5334,7 @@ export class SyncService implements OnModuleInit {
                 ausentes++;
             }
         }
+        await this.explicarBloqueosMeli(connection.accessToken, connection.externalUserId, enlaces);
         return { revisadas: enlaces.length, actualizadas, ausentes };
     }
 

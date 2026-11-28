@@ -43,7 +43,7 @@ describe('autocompletar un producto desde sus fotos', () => {
             })),
         };
         const canales: any = {
-            predecirCategoriaMeli: jest.fn(async () => 'MPE1234'),
+            candidatasMeli: jest.fn(async () => [{ categoryId: 'MPE1234', name: 'Hogar › Sábanas' }]),
             requisitos: jest.fn(async () => [
                 { name: 'COLOR', description: 'Color', example: 'Azul', isRequired: true, options: ['Azul', 'Turquesa'] },
                 { name: 'MATERIAL', description: 'Material', example: '', isRequired: true },
@@ -74,7 +74,7 @@ describe('autocompletar un producto desde sus fotos', () => {
         expect(r.categorizedAs.mercadolibre_category_id).toBe('MPE1234');
         expect(canales.requisitos).toHaveBeenCalledWith('mercadolibre', 'MPE1234', 'u1', { titulo: 'Juego de sábanas turquesa queen', palabras: ['juego de sábanas', 'sábanas', 'cama'] });
         // El nombre corto del cliente se completa con lo que se ve en la foto.
-        const prompt = create.mock.calls[1][0].messages[1].content as string;
+        const prompt = create.mock.calls.map((c: any) => c[0].messages[1].content as string).find((t) => t.includes('REGLAS ESTRICTAS'))!;
         expect(prompt).toContain('Juego de sábanas turquesa queen');
         expect(prompt).toContain('ELIGE EXACTAMENTE UNO DE: Azul | Turquesa');
         expect(prompt).toContain('NUNCA inventes');
@@ -103,7 +103,7 @@ describe('medidas del paquete y modo masivo', () => {
 
     function construir() {
         const canales: any = {
-            predecirCategoriaMeli: jest.fn(async () => null),
+            candidatasMeli: jest.fn(async () => []),
             credencialesDe: jest.fn(async () => null),
             requisitos: jest.fn(async () => [{ name: 'tipo_tela', description: 'Tipo de tela', example: 'Algodón', isRequired: true, options: ['Algodón', 'Poliéster'] }]),
         };

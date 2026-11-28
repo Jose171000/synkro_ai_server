@@ -6,7 +6,7 @@ describe('la categoría ya elegida no se cambia al generar con IA', () => {
     function construir(opts: { categoriaDeLaIa?: string } = {}) {
         const vision: any = { analyze: jest.fn(async () => null) };
         const canales: any = {
-            predecirCategoriaMeli: jest.fn(async () => 'MPE-OTRA'),
+            candidatasMeli: jest.fn(async () => [{ categoryId: 'MPE-OTRA', name: 'Hogar › Otra' }]),
             credencialesDe: jest.fn(async () => null),
             requisitos: jest.fn(async () => [{ name: 'COLOR', description: 'Color', example: 'Azul', isRequired: true }]),
         };
@@ -33,7 +33,7 @@ describe('la categoría ya elegida no se cambia al generar con IA', () => {
 
         expect(r.categorizedAs.mercadolibre_category_id).toBe('MPE-ELEGIDA');
         expect(r.categoryChecks.mercadolibre).toMatchObject({ id: 'MPE-ELEGIDA', confianza: 'elegida' });
-        expect(canales.predecirCategoriaMeli).not.toHaveBeenCalled();
+        expect(canales.candidatasMeli).not.toHaveBeenCalled();
         expect(busqueda.findSimilarCategories).not.toHaveBeenCalled();
         expect(canales.requisitos).toHaveBeenCalledWith('mercadolibre', 'MPE-ELEGIDA', 'u1', expect.anything());
         // Solo se hizo la llamada de generación (con las reglas de los canales) y la del paquete, no la de clasificación.
@@ -46,9 +46,9 @@ describe('la categoría ya elegida no se cambia al generar con IA', () => {
         const r = await service.generateProductContent({ name: 'sábanas', description: 'sábanas', targetMarketplaces: ['mercadolibre'], userId: 'u1' });
 
         expect(busqueda.findSimilarCategories).toHaveBeenCalled();
-        expect(canales.predecirCategoriaMeli).toHaveBeenCalled();
+        expect(canales.candidatasMeli).toHaveBeenCalled();
         expect(r.categorizedAs.mercadolibre_category_id).toBe('MPE-OTRA');
-        expect(create).toHaveBeenCalledTimes(3);
+        expect(create).toHaveBeenCalledTimes(4);
     });
 
     it('es por canal: con la categoría de Mercado Libre elegida y la de otro canal sin elegir, solo se busca la que falta', async () => {
@@ -59,5 +59,19 @@ describe('la categoría ya elegida no se cambia al generar con IA', () => {
         });
         const canalesBuscados = busqueda.findSimilarCategories.mock.calls.map((c: any[]) => c[1]);
         expect(canalesBuscados).toEqual(['amazon']);
+    });
+});
+
+describe('Mercado Libre: la categoría se comprueba antes de usarla', () => {
+    it('descarta la del predictor si es de otro tipo de producto y no asigna ninguna si ninguna corresponde', async () => {
+        const canales: any = { candidatasMeli: jest.fn(async () => [{ categoryId: 'MPE416947', name: 'Hogar › Localizadores de Objetos' }]) };
+        const { AiService } = require('./ai.service');
+        const service = new AiService({} as any, {} as any, {} as any, canales, {} as any);
+        (service as any).openai = { chat: { completions: { create: jest.fn(async () => ({ choices: [{ message: { content: JSON.stringify({ ok: false, motivo: 'un comedero no es un localizador', category_id: null }) } }] })) } } };
+
+        const r = await service.elegirCategoriaMeli('Comedero automático con fuente', '', 'miau smart duo');
+
+        expect(r.id).toBeNull();
+        expect(r.motivo).toContain('comedero');
     });
 });

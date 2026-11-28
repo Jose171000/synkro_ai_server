@@ -195,8 +195,11 @@ export class AiService {
       // tiene sus atributos obligatorios con valores permitidos.
       for (const marketplace of dto.targetMarketplaces.map(m => m.toLowerCase())) {
         if (marketplace === 'mercadolibre' && !yaElegida('mercadolibre')) {
-          const real = await this.channelAttributes.predecirCategoriaMeli(enriquecido.titulo);
-          if (real) catJson['mercadolibre_category_id'] = real;
+          const r = await this.elegirCategoriaMeli(enriquecido.name, enriquecido.description, enriquecido.titulo, vision);
+          categoryChecks['mercadolibre'] = r;
+          // Sin una que corresponda no se asigna ninguna: al publicar se vuelve a buscar y, si tampoco, la elige la persona.
+          if (r.id) catJson['mercadolibre_category_id'] = r.id;
+          else delete catJson['mercadolibre_category_id'];
         }
         const categoryId = catJson[`${marketplace}_category_id`];
         if (!categoryId) continue;
@@ -717,6 +720,16 @@ Responde solo JSON: {"category_id": "<ID de la lista o null>", "confidence": <n�
       ultimoMotivo = veredicto.motivo || `«${elegida.name}» no corresponde al producto`;
     }
     return { id: null, confianza: 'ninguna', motivo: ultimoMotivo || 'ninguna categoría candidata encaja con el producto' };
+  }
+
+  /** Categoría de Mercado Libre: las que propone su predictor, y solo la que de verdad corresponde al producto. */
+  public async elegirCategoriaMeli(nombre: string, descripcion: string, titulo: string, vision?: ProductVision | null) {
+    const frases = [titulo, vision?.productType ?? '', (vision?.keywords ?? []).slice(0, 3).join(' '), nombre];
+    const candidatas = await this.channelAttributes.candidatasMeli(frases);
+    return this.elegirCategoriaVerificada('mercadolibre', nombre || titulo, descripcion ?? '', candidatas, {
+      vision,
+      preferida: candidatas[0]?.categoryId ?? null,
+    });
   }
 
   /**

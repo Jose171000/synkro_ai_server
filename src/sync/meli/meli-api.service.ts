@@ -279,6 +279,12 @@ export class MeliApiService {
         return data;
     }
 
+    /** Las infracciones (moderaciones) de una publicación, con su motivo (solo lectura). */
+    async getInfractions(accessToken: string, sellerId: string, itemId: string): Promise<any> {
+        const { data } = await this.http.get(`/moderations/infractions/${sellerId}`, { params: { related_item_id: itemId }, headers: { Authorization: `Bearer ${accessToken}` } });
+        return data;
+    }
+
     /** Las promociones de una publicación y su estado (solo lectura). Una publicación sin promociones devuelve []. */
     async getItemPromotions(accessToken: string, itemId: string): Promise<any[]> {
         try {

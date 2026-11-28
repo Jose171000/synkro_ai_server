@@ -141,6 +141,21 @@ export class ChannelAttributesService {
     }
 
     /** Categoría real de Mercado Libre para un título (el predictor oficial). */
+    /** Categorías de Mercado Libre que su predictor propone para varias frases, con el camino completo como nombre. */
+    async candidatasMeli(frases: string[], max = 8): Promise<MarketplaceCategory[]> {
+        const ids: string[] = [];
+        for (const frase of [...new Set(frases.map((f) => String(f ?? '').trim()).filter(Boolean))]) {
+            const halladas = await this.meli.predictCategories(undefined, frase.slice(0, 60), 3).catch(() => [] as string[]);
+            for (const id of halladas) if (!ids.includes(id)) ids.push(id);
+            if (ids.length >= max) break;
+        }
+        return Promise.all(ids.slice(0, max).map(async (categoryId) => {
+            const c = await this.meli.getCategory(categoryId).catch(() => null);
+            const name = (c?.path_from_root ?? []).map((x) => x.name).join(' › ') || c?.name || categoryId;
+            return { categoryId, name, marketplace: 'mercadolibre' } as MarketplaceCategory;
+        }));
+    }
+
     async predecirCategoriaMeli(titulo: string): Promise<string | null> {
         try {
             return (await this.meli.predictCategory(undefined, titulo.slice(0, 120))) ?? null;

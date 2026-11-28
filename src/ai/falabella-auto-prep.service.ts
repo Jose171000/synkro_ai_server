@@ -385,6 +385,12 @@ export class FalabellaAutoPrepService implements OnModuleInit {
     onModuleInit() {
         // Cuando la página pública de Falabella no da los ejes de una familia de variantes, la IA los propone (y se comprueban).
         this.sync.proponerEjesConIA = (fichas) => this.ai.proponerEjesDeVariacion(fichas);
+        this.sync.elegirCategoriaMeliConIA = (product) => this.ai.elegirCategoriaMeli(
+            product.aiTitle || product.name,
+            product.aiDescription || product.description || '',
+            product.aiTitle || product.name,
+            (product.aiAttributes as any)?.vision ?? null,
+        );
         this.sync.coloresConIA = (familias) => this.vision.coloresDeFotos(familias);
         this.sync.categoriaWooConIA = (entrada) => this.vision.elegirCategoriaDeLista(entrada);
         this.sync.alAprobarseUnaFicha = async (product) => {
