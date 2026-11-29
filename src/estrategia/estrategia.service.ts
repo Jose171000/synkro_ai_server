@@ -4,6 +4,7 @@ import { In, Repository } from 'typeorm';
 import { Store } from '../stores/entities/store.entity';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
 import { StoreMember } from '../stores/entities/store-member.entity';
+import { NOMBRE_DE_ROL_DE_FABRICA, permisosEfectivos } from '../stores/permissions';
 import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
 import { ActualizarTareaDto, CrearTareaDto } from './dto/tarea.dto';
@@ -116,12 +117,23 @@ export class EstrategiaService {
     private async personas(userId: string, storeId: string) {
         const [aCargo, miembros, yo] = await Promise.all([
             this.asignaciones.find({ where: { store: { id: storeId } }, relations: { user: true }, order: { principal: 'DESC', createdAt: 'ASC' } }),
-            this.miembros.find({ where: { store: { id: storeId } }, relations: { user: true } }),
+            this.miembros.find({ where: { store: { id: storeId } }, relations: { user: true, customRole: true }, order: { createdAt: 'ASC' } }),
             this.users.findOne({ where: { id: userId }, select: { id: true, name: true, lastName: true } }),
         ]);
+        const deLaAgencia = new Set(aCargo.map((a) => a.user.id));
+        // El cliente son los miembros de la tienda que no son de Synkro: ni superadmins ni responsables (salvo en su propia tienda).
+        const cliente = miembros
+            .filter((m) => m.user.role !== UserRole.ADMIN && (m.role === 'owner' || !deLaAgencia.has(m.user.id)))
+            .map((m) => ({
+                id: m.user.id,
+                name: nombreDe(m.user)!,
+                email: m.user.email,
+                rol: m.customRole?.name ?? NOMBRE_DE_ROL_DE_FABRICA[m.role],
+                aprueba: permisosEfectivos(m.role, m.customRole).includes('estrategia.aprobar'),
+            }));
         const synkro = aCargo.map((a) => ({ id: a.user.id, name: nombreDe(a.user)!, principal: a.principal }));
         if (yo && !synkro.some((p) => p.id === yo.id)) synkro.push({ id: yo.id, name: nombreDe(yo)!, principal: false });
-        return { synkro, cliente: miembros.map((m) => ({ id: m.user.id, name: nombreDe(m.user)! })) };
+        return { synkro, cliente };
     }
 
     /** Quién queda asignado. Sin decirlo, lo del equipo va al responsable principal (o a Synkro si no hay nadie). */

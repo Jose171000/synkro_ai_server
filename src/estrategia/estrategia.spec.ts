@@ -42,7 +42,8 @@ function construir() {
         find: jest.fn(async ({ where }: any) => (where.store?.id === TIENDA ? [{ user: usuarios.marta, principal: true }] : [])),
     };
     const miembros = {
-        find: jest.fn(async () => [{ user: usuarios.dueno }]),
+        // El superadmin también es miembro de alguna tienda que creó: no cuenta como cliente.
+        find: jest.fn(async () => [{ user: { ...usuarios.dueno, email: 'dueno@x.test' }, role: 'owner', customRole: null }, { user: usuarios.jefe, role: 'owner', customRole: null }]),
         findOne: jest.fn(async ({ where }: any) => (where.user.id === 'dueno' ? { role: 'owner' } : null)),
     };
     const users = { findOne: jest.fn(async ({ where }: any) => usuarios[where.id] ?? null) };
@@ -94,7 +95,7 @@ describe('qué ve el cliente', () => {
         const vista: any = await service.tablero('marta', TIENDA);
         expect(vista.tareas).toHaveLength(2);
         expect(vista.tareas[0].internalNote).toBe('nota interna');
-        expect(vista.personas.cliente).toEqual([{ id: 'dueno', name: 'Dueño' }]);
+        expect(vista.personas.cliente).toEqual([{ id: 'dueno', name: 'Dueño', email: 'dueno@x.test', rol: 'Dueño', aprueba: true }]);
     });
 });
 
