@@ -240,13 +240,29 @@ Así hay una sola conexión y todas las transcripciones quedan en un solo Drive.
    la consulta por el aviso de Google (Workspace Events, `transcript.v2.fileGenerated`, vía Pub/Sub, que hay que renovar cada 7 días).
 4. **Se trae el texto:** `transcripts.entries.list` (de 100 en 100) y los nombres de los participantes, y se guarda en nuestra base.
    Google borra estas entradas **30 días** después de la reunión; el documento de Google queda en el Drive del organizador.
-5. **IA:** hace el resumen y los puntos importantes. En tiendas gestionadas además propone `ActionItem` → `Task`, asignando por el
-   nombre mencionado, el tipo de actividad y el proyecto; lo dudoso va al responsable principal como «por confirmar».
+5. **IA:** hace el resumen y los puntos importantes. En tiendas gestionadas además crea los pendientes (ver «De la conversación a los
+   pendientes»).
 6. **Se avisa** que el resumen está listo.
 
-Casos a cubrir: sin transcripción (no se activó o nadie entró) → estado «sin transcripción», aviso al equipo y opción de pegarla a
-mano; varias conexiones a la misma sala → se juntan en orden; reunión reprogramada o cancelada → se actualiza el mismo `Meeting`;
-reuniones creadas a mano en Google Calendar → no se traen (solo las agendadas desde Synkro).
+Casos a cubrir: sin transcripción (nadie entró con la cuenta de la agencia, o no se activó) → estado «sin transcripción», aviso al
+equipo y opción de pegarla a mano; varias conexiones a la misma sala → se juntan en orden; reunión reprogramada o cancelada → se
+actualiza el mismo `Meeting`; reuniones creadas a mano en Google Calendar → no se traen (solo las agendadas desde Synkro).
+
+#### De la conversación a los pendientes
+
+La IA **no depende de quién habló**: entiende la llamada completa, porque varias personas del equipo pueden aparecer como «Synkro Ai».
+
+| Qué detecta | Qué hace con ello |
+|---|---|
+| Requerimiento del cliente | Pendiente, normalmente para el equipo |
+| Solución que propone la agencia | Punto importante; es pendiente solo si en la llamada se acordó hacerlo |
+| Algo que el cliente encarga a Synkro | Pendiente del equipo |
+| Algo que le toca al cliente (enviar fotos, confirmar stock) | Pendiente del cliente |
+
+- Se asigna por la actividad y el proyecto, o por el nombre si alguien lo dice. Si no queda claro, va al responsable principal como
+  «por confirmar».
+- La IA no inventa plazos ni acuerdos: lo que no se dijo queda vacío.
+- Cada pendiente guarda el fragmento de la transcripción del que salió, para comprobarlo.
 
 ### 7.3 Prueba real (2026-11-29)
 
@@ -264,8 +280,8 @@ Con la cuenta gmail de la agencia (plan pagado), un proyecto de Google Cloud en 
 
 Consecuencias:
 
-- Alguien tiene que entrar **con la cuenta organizadora** para que haya transcripción, y entonces todo lo que diga sale a nombre de
-  esa cuenta, no de la persona. Falta resolver cómo atiende cada responsable (sección 11).
+- **Decidido:** en toda reunión está la cuenta de la agencia, que es la que permite transcribir. Lo que se diga desde esa cuenta
+  queda a nombre de «Synkro Ai», aunque la usen dos personas; quien entra con su cuenta personal aparece con su nombre.
 - La sala debe quedar abierta (`OPEN`): quien tenga el enlace entra.
 - El texto llega en dos tiempos (primero «finalizada» sin líneas): el proceso reintenta mientras venga vacío.
 - Antes de usarlo en la plataforma: publicar la app de Google (pide página y política de privacidad; en modo prueba el acceso
@@ -324,5 +340,3 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
 7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
-8. La transcripción solo arranca con la cuenta organizadora dentro (sección 7.3): ¿entra el responsable con esa cuenta, se prueba a
-   hacerlo coanfitrión, o cada responsable organiza sus reuniones con su propia cuenta?
