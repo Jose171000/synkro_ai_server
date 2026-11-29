@@ -228,7 +228,7 @@ Reglas de toda acción que cambie algo:
 **Todas** las reuniones llevan resumen y transcripción, y el cliente ve ambos: primero el resumen y los puntos importantes (hechos
 con IA a partir de la transcripción) y debajo, plegada, la transcripción. Lo dicho en la reunión lo ve el cliente.
 
-**Organizador:** una cuenta de la agencia (por ejemplo `reuniones@`) crea todas las reuniones e invita al responsable y al cliente.
+**Organizador (decidido):** una sola cuenta de la agencia (por ejemplo `reuniones@`) crea todas las reuniones e invita al responsable y al cliente.
 Así hay una sola conexión y todas las transcripciones quedan en un solo Drive.
 
 1. **Al reservar:** Synkro crea el evento con `events.insert` (con `conferenceDataVersion=1`) y Google devuelve el enlace de Meet. Se
@@ -312,4 +312,3 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
 7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
-8. ¿Con qué cuenta de Google se organizan las reuniones (sección 7.2)?
