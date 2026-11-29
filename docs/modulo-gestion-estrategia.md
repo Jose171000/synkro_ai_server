@@ -9,7 +9,7 @@ Mockup: https://claude.ai/artifact/YLFyWfCchEGCW9sEovGtRD (Portafolio por cuenta
 cliente, Solicitudes con chat, formulario y tareas de la IA, y Reservar reunión). Los datos son de ejemplo.
 
 > **Estado:** en producción la fase 0 (tiendas gestionadas y responsables, con su pantalla y cambios en lote) y la primera parte de
-> la fase 1 (sección «Estrategia»: portafolio y pendientes). El resto es diseño (ver las decisiones abiertas al final).
+> la fase 1 (sección «Estrategia»: portafolio, objetivo, proyectos y pendientes). El resto es diseño (ver las decisiones abiertas al final).
 
 ## 1. Cuenta, tienda y «gestionada»
 
@@ -333,10 +333,13 @@ Pendientes por tienda gestionada (`strategy_tasks`) y sección «Estrategia».
 
 - Sin indicar persona, lo del equipo va al responsable principal; sin responsables, queda como «Synkro».
 - La marca «lo puede ejecutar la IA» es informativa: todavía no ejecuta nada.
-- **Falta de la fase 1:** objetivos y resultados clave, proyectos, elegir el aprobador principal y por tarea, y el aviso por correo.
+- **Objetivo:** uno por tienda, con hasta 8 resultados clave **que se actualizan a mano**; su avance es el promedio (`PUT /estrategia/plan/objetivo`).
+- **Proyectos:** avance según sus pendientes; «en riesgo» con algo vencido o yendo por detrás de sus fechas (`/estrategia/plan/proyectos`).
+- `GET /estrategia/plan` da ambos; el cliente solo cuenta lo que ve.
+- **Falta de la fase 1:** resultados clave automáticos (catálogo, ventas, canales), elegir el aprobador principal y por tarea, y el aviso por correo.
 - Las tiendas de solo sincronización aún no ven «Estrategia» (necesitan solicitudes y reservas, fases 2 y 3).
 
-## 8. API de la fase 1 (borrador de objetivos y proyectos)
+## 8. API de la fase 1 (borrador original)
 
 Todas bajo la tienda activa y protegidas por `StoreAccessGuard`. «Agencia» = super admin o responsable asignado a la tienda; el
 resto usa `@RequirePermission`.
@@ -359,7 +362,7 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 | Fase | Contenido | Depende de |
 |---|---|---|
 | 0 | **Hecha (servidor):** `Store.managed`, `StoreAssignment` (varios responsables, uno principal), acceso del responsable y registro de cambios | — |
-| 1 | **Hecho:** portafolio, pendientes (tablero), revisión del cliente y permisos. **Falta:** objetivos, proyectos, aprobador y avisos | Fase 0 |
+| 1 | **Hecho:** portafolio, objetivo, proyectos, pendientes (tablero), revisión y permisos. **Falta:** resultados automáticos, aprobador y avisos | Fase 0 |
 | 2 | Solicitudes: tipos, formulario, chat con IA, aprobación y correos | Fase 1 |
 | 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye los descuentos y la fase 4 del MCP) | Fase 2 |
 | 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
