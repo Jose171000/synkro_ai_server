@@ -1,0 +1,260 @@
+# Módulo de Gestión (Estrategia)
+
+Módulo para las tiendas que Synkro AI **gestiona** (marketplaces, carga y optimización de productos, sincronización con otras
+herramientas). No es para quien solo usa la sincronización y la creación de datos. Su propósito es que la agencia y el cliente
+sepan en todo momento **dónde está la gestión**: qué objetivo se persigue, qué proyectos lo mueven, qué tareas faltan, qué se
+acordó en cada reunión y qué pidió el cliente.
+
+Mockup: https://claude.ai/artifact/YLFyWfCchEGCW9sEovGtRD (Portafolio por cuenta y tienda, Objetivos, Proyecto, Reunión, Vista del
+cliente, Solicitudes con chat, formulario y tareas de la IA, y Reservar reunión). Los datos son de ejemplo.
+
+> **Estado:** solo diseño. No hay código. Nada de esto se aplica sin aprobación (ver las decisiones abiertas al final).
+
+## 1. Cuenta, tienda y «gestionada»
+
+| Concepto | Qué es hoy | Qué cambia |
+|---|---|---|
+| **Cuenta** | `User` dueño, con su `ClientProfile` (RUC, razón social) | Agrupa sus tiendas en el Portafolio |
+| **Tienda** | `Store`: dueño, miembros (`StoreMember`), roles, plan comercial | Es la **unidad de trabajo** del módulo: todo cuelga de `storeId` |
+| **Gestionada** | `ClientProfile.clientType` (`agency` / `saas`), por cuenta | Pasa también a **marcador por tienda** (`Store.managed`) |
+
+Casos que deben funcionar:
+
+- Una cuenta con un RUC y varias tiendas, todas gestionadas.
+- Una cuenta SaaS con una sola tienda gestionada y otras que solo usan la sincronización.
+- Una tienda que entra a la cartera «como una tienda más», sin importar su cuenta.
+
+El módulo solo aparece en tiendas con `managed = true`. El avance de una cuenta se calcula agregando sus tiendas gestionadas.
+
+**Super admin:** ve **todas** las cuentas y tiendas, gestionadas o no, y es el único que cambia `managed`:
+
+- **Pasar a gestión:** la tienda queda «por asignar» hasta que tenga responsable principal.
+- **Quitar de gestión:** vuelve a solo sincronización. El historial (objetivos, proyectos, reuniones, solicitudes) **se conserva**
+  y reaparece si vuelve a gestión.
+- Cada cambio queda registrado con quién y cuándo.
+
+**Vista del cliente:** el avance del objetivo y el próximo horario libre están visibles en todas sus pestañas, con «Reservar
+reunión» siempre a un clic, y el avance de cada resultado clave en el resumen.
+
+## 2. Personas y permisos
+
+Hay **dos niveles de roles** que ya existen y no se mezclan, más una asignación nueva. El cliente nunca ve notas internas.
+
+| Nivel | Roles | Quién los cambia |
+|---|---|---|
+| Plataforma (toda la app) | Super admin (`UserRole.ADMIN`), Contador, Usuario | Un super admin; `ADMIN_EMAILS` sirve para crear el primero |
+| Tienda (`StoreMember`) | Dueño, Editor, Lector y personalizados | El dueño; los tres de fábrica no se editan |
+| **Nuevo:** responsable de tienda (`StoreAssignment`) | Responsable (principal o de apoyo) | Solo el super admin |
+
+**«Responsable» no es un rol de tienda ni se llama «Admin».** No aparece en la lista de roles del cliente: es el equipo de la agencia
+asignado a una tienda.
+
+### 2.1 Varios responsables
+
+- Una tienda puede tener **varios responsables**, cada uno con su función (marketplaces, contenido, publicidad…).
+- Uno es el **principal**: recibe lo que no se pueda asignar con seguridad y es el calendario que se ofrece por defecto al reservar.
+  Los demás reciben sus propias tareas y se pueden elegir al reservar.
+- La asignación es **por tienda**. Desde la cuenta hay un atajo, «asignar a todas sus tiendas gestionadas», que crea una asignación
+  en cada una; una tienda nueva no la hereda sola.
+- Una tienda gestionada sin responsable principal queda «por asignar».
+
+### 2.2 Qué puede hacer cada uno en el módulo
+
+| Quién | Ver avance | Enviar solicitudes y reservar | Aprobar cambios | Gestionar objetivos, proyectos y tareas |
+|---|:-:|:-:|:-:|:-:|
+| Super admin | Sí | Sí | Sí | Sí, en todas |
+| Responsable | Sí | Sí | Sí | Sí, en sus tiendas |
+| Dueño | Sí | Sí | Sí | No |
+| Editor | Sí | Sí | No | No |
+| Lector | Sí | No | No | No |
+| Personalizado | Según lo marcado | Según lo marcado | Según lo marcado | No |
+
+### 2.3 Permisos nuevos del catálogo de tienda
+
+Van en `src/stores/permissions.ts`, en un grupo «Gestión», y solo tienen efecto en tiendas gestionadas.
+
+| Permiso | Qué permite | Lector | Editor | Dueño |
+|---|---|:-:|:-:|:-:|
+| `estrategia.ver` | Ver objetivos, proyectos, tareas y reuniones visibles al cliente | Sí | Sí | Sí |
+| `solicitudes.crear` | Enviar solicitudes (formulario o chat) | No | Sí | Sí |
+| `reuniones.reservar` | Reservar una reunión viendo la disponibilidad | No | Sí | Sí |
+| `solicitudes.aprobar` ⚠ | Aprobar acciones que la IA dejó listas para ejecutar | No | No | Sí |
+
+Los roles personalizados que ya existen no reciben nada hasta que el dueño marque esos permisos.
+
+**Gestionar (crear y editar objetivos, proyectos y tareas) NO va en este catálogo.** El Dueño recibe automáticamente todos los
+permisos del catálogo, así que el cliente podría editar el trabajo de la agencia. Se comprueba aparte: super admin, o responsable
+asignado a esa tienda.
+
+### 2.4 Cómo se resuelve el acceso
+
+- Se reutiliza `StoreAccessGuard`: la tienda activa llega en `X-Store-Id` y se comprueba contra la base en cada petición.
+- El equipo de la agencia **no** entra como `StoreMember` del cliente: se asigna aparte, para que el cliente no lo pueda editar ni
+  quitar. El cliente sí ve quiénes son sus responsables.
+- El guard tiene que reconocer al responsable. Propuesta: en sus tiendas asignadas puede lo mismo que un Editor y además aprobar
+  cambios; **no** administra el equipo, el plan ni los cobros.
+- **Un «Admin» del cliente** (alguien que administre el equipo sin ser Dueño) no existe. Hoy se puede crear un rol personalizado
+  llamado «Admin» con todos los permisos, pero invitar personas, cambiar roles y ver el plan es solo del Dueño. Cambiarlo queda
+  fuera de este módulo.
+- Cada tarea, mensaje y nota lleva `visibleToClient` (por defecto `false` en notas y `true` en tareas compartidas).
+
+## 3. Modelo de datos
+
+Todas las tablas llevan `store` (FK) salvo las de configuración de la agencia.
+
+```
+Store ──┬─ StoreAssignment (store, user, función, principal)  uno o varios responsables por tienda
+        ├─ Objective (título, periodo, estado, dueño)       objetivo principal y por responsable
+        │    └─ KeyResult (tipo: auto|manual, fuente, meta, valor)
+        ├─ Project (objetivo, keyResult?, responsable, fechas, plantilla, modo de avance)
+        │    └─ Task (estado, responsable, vence, origen, visibleToClient)
+        ├─ Meeting (evento Google, inicio/fin, enlace Meet, resumen, transcripción)
+        │    └─ ActionItem → Task
+        └─ Request (tipo, datos del esquema, estado, tarea creada)
+             └─ RequestMessage (conversación con la IA)
+RequestType (definición de campos requeridos)               catálogo de la agencia
+```
+
+- **Task.estado:** `por_hacer` · `en_curso` · `revision_cliente` · `listo`.
+- **Task.origen:** `manual` · `reunion` · `solicitud`, con el id de origen, para rastrear de dónde vino cada pendiente.
+- **KeyResult.fuente (auto):** `catalogo` (productos optimizados), `ventas` (analíticas), `canales` (conectados y publicando).
+  Se **calculan** al consultar desde los datos existentes; no se guardan.
+
+## 4. Reglas de cálculo
+
+Para no discutir cada vez qué significa un número:
+
+1. **Avance de un proyecto**, según su plantilla: `catalogo` (productos optimizados / total, calculado) o `tareas`
+   (completadas / total).
+2. **Avance del objetivo** = promedio de sus resultados clave.
+3. **En riesgo:** el proyecto tiene alguna tarea vencida, **o** su avance es menor al esperado por fechas
+   (`esperado = días transcurridos / duración`). Sin fechas no se califica.
+4. **Revisión del cliente:** aprobar mueve la tarea a `listo`. Pedir cambios la devuelve a `en_curso` y **exige un comentario**.
+5. Un proyecto aporta a **un** resultado clave principal; opcionalmente a más.
+
+## 5. Solicitudes: un esquema, dos pantallas
+
+Parte de lo que hoy hace «Enviar solicitud» en `synkroai.com/laihome/` (tipo de solicitud + descripción + archivo).
+
+- `RequestType` define, por tipo, los campos requeridos y opcionales. Tipos iniciales: contenido semanal/redes, crear productos
+  en web/marketplaces, actualizar precios/promociones, prender o apagar productos, otra solicitud operativa.
+- **Formulario:** dibuja los campos del tipo elegido.
+- **Chat con IA:** el usuario escribe libremente; la IA identifica el tipo, pregunta lo que falta (imágenes, datos, canales) y
+  llena el **mismo** esquema. Los dos caminos producen el mismo `Request`, así no hay lógica doble.
+- **Crear un producto:** la IA pide nombre, descripción, imágenes, precio, SKU y canales, y reutiliza la creación y publicación
+  que Synkro ya tiene.
+- **Ejecución:** cuando la IA puede hacerlo, deja la acción **como propuesta**; alguien con `solicitudes.aprobar` la aprueba
+  antes de tocar un canal real (igual que el modo revisión de la tienda). No se ejecuta sola.
+- Toda solicitud queda en la bitácora de la tienda y se convierte en una `Task` (origen `solicitud`).
+
+## 5b. Tareas de la IA y MCP
+
+Tareas que la IA puede hacer sola, siempre con vista previa y, si llegan a un canal, con aprobación.
+
+| Tarea | Qué cambia | Relación con el MCP (`docs/mcp.md`) |
+|---|---|---|
+| Actualizar datos de productos | Nombre, descripción, categoría, atributos | Hoy `editar_producto` solo toca productos que no están en ningún canal |
+| Completar contenido | Solo los campos vacíos | Hoy `generar_contenido_ia`, con el mismo límite |
+| Precios con descuento | Precio y promoción | Fase 3 del MCP (pendiente): el cambio queda por aprobar |
+| Prender o apagar productos | Estado en el canal | Fase 4 del MCP (pendiente): vista previa y confirmación |
+| Crear productos | Producto nuevo | Hoy `crear_producto` y `crear_producto_con_variantes`; no publica |
+
+**Una sola capa de acciones.** El chat de Solicitudes, la pestaña «Tareas de la IA» y el MCP llaman a lo mismo. Cada acción declara
+sus campos, su permiso, sus límites y si necesita aprobación. El MCP ya existe (fases 1, 1b y 2 hechas), así que no se construye de
+nuevo: se le suman las fases 3 y 4.
+
+Reglas de toda acción que cambie algo:
+
+1. **Vista previa** antes de aplicar: cuántos productos y el valor actual frente al nuevo.
+2. **Límites:** descuento máximo y número máximo de productos por vez (valores por definir; el mockup usa 30% y 200).
+3. **Aprobación** con `cambios.aprobar` si llega a un canal, respetando el modo revisión de la tienda.
+4. **Deshacer:** se guardan los valores anteriores.
+5. **Registro:** quién pidió, quién aprobó y qué cambió (el MCP ya tiene `mcp_write_log`).
+
+## 6. Correos y avisos
+
+- Solicitud creada → correo al equipo (responsables de la tienda y un buzón común), con el resumen y lo que falta.
+- Pendiente terminado → correo al cliente que lo pidió.
+- Se usa `src/mail` (Brevo) y las `Notification` existentes para la campana de la app.
+- Los correos salen de eventos del módulo, no desde los controladores, para poder reintentar y no duplicar.
+
+## 7. Integración con Google
+
+**Una sola conexión OAuth de la agencia**, no una por cliente.
+
+### 7.1 Reservar reunión
+
+1. Se elige responsable (por defecto, el principal de la tienda) y duración.
+2. Se consulta la disponibilidad del calendario del responsable (freebusy), aplicando horario laboral, margen entre reuniones y
+   zona horaria de Lima.
+3. El cliente o el equipo elige un horario; se crea el evento con enlace de Meet y se invita al cliente.
+4. Se guarda un `Meeting` ligado a la tienda y al proyecto.
+
+### 7.2 Transcripción y notas → pendientes
+
+1. Al terminar la reunión, un proceso con reintentos busca la transcripción de Meet y el documento de notas de Gemini.
+2. Se guardan en el `Meeting`. La transcripción completa es **interna**; el cliente ve el resumen y los acuerdos.
+3. El motor de IA extrae los acuerdos y crea `ActionItem` → `Task`, asignando por el nombre mencionado, el tipo de actividad y
+   el proyecto. Lo que no se pueda asignar con seguridad va al responsable principal de la tienda con la etiqueta «por confirmar».
+
+### 7.3 Condiciones que hay que verificar **antes** de construir
+
+- ~~Que el plan de Google Workspace incluya transcripciones y notas de Gemini en Meet, y que estén activadas en la organización.~~
+  **Confirmado por el dueño**: el Workspace las tiene activas.
+- Que la app de Google Cloud sea **interna** a la organización; si no, los permisos de Calendar, Meet y Drive exigen verificación
+  de Google, que es lenta.
+- Las notas y la transcripción tardan en estar disponibles tras la reunión; el proceso debe reintentar.
+- Primera prueba pequeña: conectar la cuenta y leer la transcripción de **una** reunión real, antes de diseñar el resto.
+
+## 8. API de la fase 1 (borrador)
+
+Todas bajo la tienda activa y protegidas por `StoreAccessGuard`. «Agencia» = super admin o responsable asignado a la tienda; el
+resto usa `@RequirePermission`.
+
+| Método y ruta | Permiso | Qué hace |
+|---|---|---|
+| `GET /estrategia/portafolio` | Agencia (global, ver abajo) | Cuentas y tiendas a su cargo, con avance y estado |
+| `GET /estrategia/objetivos` | `estrategia.ver` | Objetivo principal, resultados clave y objetivos por responsable |
+| `POST /estrategia/objetivos` | Agencia | Crear objetivo |
+| `GET /estrategia/proyectos/:id` | `estrategia.ver` | Proyecto con avance calculado y tareas |
+| `POST /estrategia/proyectos` | Agencia | Crear proyecto |
+| `POST /estrategia/tareas` · `PATCH /estrategia/tareas/:id` | Agencia | Crear y mover tareas |
+| `POST /estrategia/tareas/:id/revision` | `estrategia.ver` (cliente) | Aprobar o pedir cambios |
+
+El portafolio cruza varias tiendas, así que se resuelve por el rol global (super admin o responsable) y filtra por
+`StoreAssignment`, no por `X-Store-Id`.
+
+## 9. Fases
+
+| Fase | Contenido | Depende de |
+|---|---|---|
+| 0 | `Store.managed`, `StoreAssignment` (varios responsables, uno principal), acceso del responsable, permisos nuevos | — |
+| 1 | Portafolio, Objetivos, Proyecto (tablero) y Tareas, con las reglas de la sección 4 | Fase 0 |
+| 2 | Solicitudes: tipos, formulario, chat con IA, aprobación y correos | Fase 1 |
+| 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye las fases 3 y 4 del MCP) | Fase 2 |
+| 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
+| 4 | Google: transcripción y notas → pendientes automáticos | Fase 3 |
+| 5 | Espacio estilo Basecamp (mensajes, documentos, agenda, check-ins) | Fase 1 |
+
+Solicitudes va antes que Google porque entrega valor sin depender de permisos externos.
+
+## 10. Riesgos
+
+- **Tamaño:** son varios módulos; por eso las fases cortan por valor, no por pantalla.
+- **Fuga entre clientes:** un permiso mal puesto muestra datos de una tienda a otra. Cada ruta lleva su permiso y la prueba de
+  rutas debe fallar si falta.
+- **Doble vista (Tablero y Basecamp):** las tareas son los mismos datos, pero Basecamp añade módulos propios; por eso es la fase 5.
+- **Dependencia de Google:** puede cambiar o requerir un plan de pago; se aísla detrás de un servicio con una interfaz propia.
+- **Adopción:** si el cliente no entra a la plataforma, el valor recae en el equipo; los correos de la sección 6 cubren ese caso.
+
+## 11. Decisiones abiertas
+
+1. ¿Responsable puede ser cualquier usuario que el super admin asigne, o hace falta además un rol de plataforma «Agencia»? Y en sus
+   tiendas, ¿está bien que pueda lo de un Editor más aprobar cambios (sección 2.4)?
+2. ¿Las reglas de la sección 4 (riesgo, revisión del cliente, avance) están bien tal como se proponen?
+3. ~~¿El Workspace de Google tiene activas las transcripciones y notas de Gemini en Meet?~~ **Resuelta: sí.** Queda por verificar
+   que la app de Google Cloud pueda ser interna a la organización (sección 7.3).
+4. ¿El buzón común del equipo para los correos de solicitudes cuál es?
+5. ¿Qué tipos de solicitud, además de los cinco iniciales, necesitan campos obligatorios propios?
+6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
+   agencia?
