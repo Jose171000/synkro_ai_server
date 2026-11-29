@@ -36,6 +36,8 @@ describe('herramientas del MCP', () => {
     it('el resumen de producto no filtra datos internos', () => {
         const r = resumenDeProducto({ id: 'p', name: 'N', sku: 'S', price: '10.5', stock: 3, aiAttributes: { x: 1 }, owner: { id: 'u' }, marketplaceIds: { a: 1 }, images: [{ url: 'http://f' }] });
         expect(r).toMatchObject({ id: 'p', price: 10.5, image: 'http://f' });
+        // `status` es interno: un producto publicado puede seguir en «draft» y confunde al asistente.
+        expect(r).not.toHaveProperty('status');
         expect(JSON.stringify(r)).not.toMatch(/aiAttributes|owner|marketplaceIds/);
     });
 
@@ -84,11 +86,14 @@ describe('servidor MCP de punta a punta (en memoria)', () => {
 
     it('listar_productos pasa la tienda y la clave, limita la página y resume cada producto', async () => {
         const findAll = jest.fn().mockResolvedValue({ data: [{ id: 'p1', name: 'Zapatilla', sku: 'Z1', price: 99, stock: 4, aiAttributes: { secreto: 1 }, images: [] }], meta: { total: 1, page: 1, limit: 50 } });
-        const c = await conectar(['productos.ver'], { products: { findAll } });
+        const publicacionesDe = jest.fn().mockResolvedValue(new Map([['p1', [{ channel: 'Falabella', account: 'Tienda', statusLabel: 'Publicado', linkId: 'l1' }]]]));
+        const c = await conectar(['productos.ver'], { products: { findAll }, overview: { publicacionesDe } });
         const r = await c.callTool({ name: 'listar_productos', arguments: { search: 'zap', limit: 50 } });
         expect(findAll).toHaveBeenCalledWith({ userId: 'u1', storeId: 's1' }, expect.objectContaining({ search: 'zap', limit: 50, page: 1 }));
         expect(texto(r)).toContain('Zapatilla');
         expect(texto(r)).not.toContain('secreto');
+        expect(publicacionesDe).toHaveBeenCalledWith(['p1']);
+        expect(JSON.parse(texto(r)).productos[0].publicaciones).toEqual([{ canal: 'Falabella', cuenta: 'Tienda', estado: 'Publicado' }]);
     });
 
     it('rechaza un límite por encima del máximo antes de llegar al servicio', async () => {

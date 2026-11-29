@@ -109,7 +109,7 @@ Cada una exige el mismo permiso que la app exige para esa información. La tabla
 
 | Herramienta | Qué da | Permiso |
 |---|---|---|
-| `listar_productos` | Productos con precio, stock y categoría; búsqueda y paginación | `productos.ver` |
+| `listar_productos` | Productos con precio, stock, categoría y en qué canales está cada uno; búsqueda y paginación | `productos.ver` |
 | `ver_producto` | Ficha, fotos, dónde está publicado y qué le falta por canal | `productos.ver` |
 | `listar_ventas` | Ventas con productos, estado y envío | `ventas.ver` |
 | `ver_venta` | Detalle de una venta | `ventas.ver` |

@@ -68,7 +68,6 @@ export function resumenDeProducto(p: any) {
         stock: p.stock,
         category: p.category ?? null,
         subCategory: p.subCategory ?? null,
-        status: p.status,
         image: (p.images ?? [])[0]?.url ?? null,
         group: p.groupSummary ?? null,
     };
@@ -78,7 +77,7 @@ export const HERRAMIENTAS: HerramientaMcp[] = [
     {
         name: 'listar_productos',
         title: 'Listar productos',
-        description: 'Productos de la tienda con su precio, stock y categoría. Admite búsqueda por nombre, SKU o descripción.',
+        description: 'Productos de la tienda con su precio, stock, categoría y en qué canales está cada uno (publicaciones vacío = en ninguno). Admite búsqueda por nombre, SKU o descripción.',
         permiso: 'productos.ver',
         input: {
             search: z.string().max(100).optional().describe('Texto libre: nombre, SKU o descripción.'),
@@ -87,9 +86,15 @@ export const HERRAMIENTAS: HerramientaMcp[] = [
             page: z.number().int().min(1).max(10_000).optional(),
             limit: tope(20),
         },
-        async ejecutar({ products }, a, args) {
+        async ejecutar({ products, overview }, a, args) {
             const r = await products.findAll(scope(a), { page: args.page ?? 1, limit: Math.min(args.limit ?? 20, MAX_POR_PAGINA), search: args.search, category: args.category, inStock: args.inStock } as any);
-            return { productos: r.data.map(resumenDeProducto), paginacion: r.meta };
+            // El campo interno `status` del producto no dice si está publicado; eso lo dicen sus vínculos con los canales.
+            const publicados = await overview.publicacionesDe(r.data.map((p: any) => p.id));
+            const productos = r.data.map((p: any) => ({
+                ...resumenDeProducto(p),
+                publicaciones: (publicados.get(p.id) ?? []).map((c) => ({ canal: c.channel, cuenta: c.account, estado: c.statusLabel })),
+            }));
+            return { productos, paginacion: r.meta };
         },
     },
     {

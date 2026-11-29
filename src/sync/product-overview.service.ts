@@ -38,6 +38,22 @@ export interface ResumenDeProducto {
 
 export const MAX_PRODUCTOS_POR_CONSULTA = 500;
 
+/** Las publicaciones vivas de un producto (las retiradas no cuentan). */
+function canalesDe(links: ListingLink[]): ResumenDeProducto['channels'] {
+    return links
+        .filter((l) => l.syncStatus !== 'removed')
+        .map((l) => ({
+            linkId: l.id,
+            marketplace: l.marketplace,
+            channel: nombreDeCanal(l.marketplace),
+            account: l.connection?.label || l.connection?.externalNickname || null,
+            status: l.pausedByUser && l.syncStatus === 'published' ? 'paused' : l.syncStatus,
+            statusLabel: estadoDeCanal(l),
+            error: l.lastError ?? null,
+            permalink: l.permalink ?? null,
+        }));
+}
+
 /**
  * Lo que la lista de productos muestra de cada uno: la categoría real que tiene en cada canal, el estado real de cada
  * publicación y qué le falta para poder publicarse (con las mismas reglas que se aplican al publicar, no una copia).
@@ -57,6 +73,19 @@ export class ProductOverviewService {
     private categoriaWoo(p: Product): { id: string; path: string | null } | null {
         const elegida = Object.values(((p.aiAttributes as any)?.[CLAVE_CATEGORIAS_WOO] ?? {}) as Record<string, { id?: number; ruta?: string }>).find((c) => c?.id);
         return elegida ? { id: String(elegida.id), path: elegida.ruta ?? null } : null;
+    }
+
+    /**
+     * Solo dónde está publicado cada producto, sin calcular qué le falta (no consulta a ningún canal).
+     * No filtra por tienda: los ids tienen que venir de una consulta que ya lo hizo.
+     */
+    async publicacionesDe(ids: string[]): Promise<Map<string, ResumenDeProducto['channels']>> {
+        if (!ids.length) return new Map();
+        const enlaces = await this.listingLinkRepository.find({
+            where: { product: { id: In(ids) } },
+            relations: { product: true, connection: true },
+        });
+        return new Map(ids.map((id) => [id, canalesDe(enlaces.filter((e) => e.product.id === id))]));
     }
 
     async obtener(scope: SyncScope, ids: string[]): Promise<Record<string, ResumenDeProducto>> {
@@ -110,18 +139,7 @@ export class ProductOverviewService {
                     woocommerce: this.categoriaWoo(p),
                     internal: cats.interna,
                 },
-                channels: links
-                    .filter((l) => l.syncStatus !== 'removed')
-                    .map((l) => ({
-                        linkId: l.id,
-                        marketplace: l.marketplace,
-                        channel: nombreDeCanal(l.marketplace),
-                        account: l.connection?.label || l.connection?.externalNickname || null,
-                        status: l.pausedByUser && l.syncStatus === 'published' ? 'paused' : l.syncStatus,
-                        statusLabel: estadoDeCanal(l),
-                        error: l.lastError ?? null,
-                        permalink: l.permalink ?? null,
-                    })),
+                channels: canalesDe(links),
                 completeness: {
                     ready: missing.length === 0 && Object.values(byChannel).every((c) => c.ready),
                     missing,
