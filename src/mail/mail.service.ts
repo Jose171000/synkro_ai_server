@@ -167,6 +167,29 @@ export class MailService {
         });
     }
 
+    /** Aviso al equipo: un cliente envió una solicitud. */
+    async sendStrategyRequest(
+        to: string,
+        data: { storeName: string; managed: boolean; typeLabel: string; title: string; description: string; urgency: string; from: string },
+    ): Promise<void> {
+        await this.deliver({
+            to,
+            subject: `Nueva solicitud de ${data.storeName}: ${data.title}`,
+            template: 'strategy-request',
+            context: { ...data, appUrl: this.frontendUrl },
+        });
+    }
+
+    /** Aviso a quien la pidió: la solicitud está terminada. */
+    async sendStrategyRequestDone(to: string, data: { name: string; storeName: string; title: string; response: string | null }): Promise<void> {
+        await this.deliver({
+            to,
+            subject: `Listo: ${data.title} — Synkro AI`,
+            template: 'strategy-request-done',
+            context: { ...data, appUrl: this.frontendUrl },
+        });
+    }
+
     async sendTestEmail(to: string, name: string): Promise<void> {
         await this.deliver({
             to,

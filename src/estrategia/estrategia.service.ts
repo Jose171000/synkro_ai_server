@@ -1,4 +1,4 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { Store } from '../stores/entities/store.entity';
@@ -10,6 +10,7 @@ import { UserRole } from '../users/user-role';
 import { ActualizarTareaDto, CrearTareaDto } from './dto/tarea.dto';
 import { StrategyProject } from './entities/strategy-project.entity';
 import { ESTADOS_DE_TAREA, StrategyTask } from './entities/strategy-task.entity';
+import { SolicitudesService } from './solicitudes.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SIN_GESTION = 'Esta tienda no está en gestión.';
@@ -49,6 +50,7 @@ export class EstrategiaService {
         @InjectRepository(StoreMember) private readonly miembros: Repository<StoreMember>,
         @InjectRepository(User) private readonly users: Repository<User>,
         @InjectRepository(StrategyProject) private readonly proyectos: Repository<StrategyProject>,
+        @Optional() private readonly solicitudes?: SolicitudesService,
     ) { }
 
     private async esSuperadmin(userId: string): Promise<boolean> {
@@ -228,6 +230,7 @@ export class EstrategiaService {
         }
         if (t.status === 'revision_cliente') t.visibleToClient = true;
         await this.tareas.save(t);
+        if (t.status === 'listo') await this.solicitudes?.alTerminarPendiente(t.id);
         return this.vista(await this.tarea(storeId, id), true);
     }
 
@@ -266,6 +269,7 @@ export class EstrategiaService {
             completedAt: aprobar ? ahora : null,
         });
         if (!r.affected) throw new BadRequestException('Este pendiente ya no está esperando revisión.');
+        if (aprobar) await this.solicitudes?.alTerminarPendiente(t.id);
         return this.vista(await this.tarea(storeId, id), agencia);
     }
 

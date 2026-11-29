@@ -31,6 +31,7 @@ export const PERMISOS = [
     // Gestión (solo tiene efecto en tiendas gestionadas). Crear pendientes NO está aquí: es solo de la agencia.
     'estrategia.ver',
     'estrategia.aprobar',
+    'solicitudes.crear',
 ] as const;
 
 export type Permiso = (typeof PERMISOS)[number];
@@ -50,6 +51,7 @@ export const DEPENDENCIAS: Partial<Record<Permiso, readonly Permiso[]>> = {
     'ventas.registrar': ['ventas.ver'],
     'ventas.descargar': ['ventas.ver'],
     'estrategia.aprobar': ['estrategia.ver'],
+    'solicitudes.crear': ['estrategia.ver'],
 };
 
 /** Qué es cada permiso, para las pantallas y los informes. `delicado` pide una advertencia al darlo. */
@@ -71,6 +73,7 @@ export const DESCRIPCION_DE_PERMISOS: Record<Permiso, { titulo: string; ayuda: s
     'ventas.descargar': { grupo: 'Ventas', titulo: 'Descargar ventas', ayuda: 'Excel de ventas' },
     'estrategia.ver': { grupo: 'Gestión', titulo: 'Ver la estrategia', ayuda: 'Pendientes y avance de la gestión de la tienda' },
     'estrategia.aprobar': { grupo: 'Gestión', titulo: 'Aprobar entregas', ayuda: 'Aprobar o pedir cambios en lo que entrega Synkro', delicado: true },
+    'solicitudes.crear': { grupo: 'Gestión', titulo: 'Enviar solicitudes', ayuda: 'Pedir trabajo o ayuda al equipo de Synkro' },
 };
 
 /** Marca también lo que cada permiso necesita. */
@@ -89,7 +92,7 @@ const LECTOR: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver'
 const EDITOR: readonly Permiso[] = [
     ...LECTOR, 'ventas.contacto',
     'productos.editar', 'productos.eliminar', 'productos.descargar', 'inventario.editar',
-    'canales.publicar', 'ventas.registrar', 'ventas.descargar',
+    'canales.publicar', 'ventas.registrar', 'ventas.descargar', 'solicitudes.crear',
 ];
 
 /** Los permisos de los tres roles de fábrica. El dueño lo tiene todo. */

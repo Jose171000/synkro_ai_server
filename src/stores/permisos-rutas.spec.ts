@@ -8,10 +8,11 @@ import { ExportController } from '../export/export.controller';
 import { ReportsController } from '../reports/reports.controller';
 import { EstrategiaController } from '../estrategia/estrategia.controller';
 import { PlanController } from '../estrategia/plan.controller';
+import { SolicitudesController } from '../estrategia/solicitudes.controller';
 import { STORE_PERMISSION_KEY, STORE_ROLE_KEY, StoreAccessGuard } from './store-access.guard';
 import { esPermiso } from './permissions';
 
-const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController];
+const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController];
 const VERBOS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
 /** Cada ruta de la aplicación que depende de una tienda, con el guard de tienda y su permiso, según Nest. */
@@ -44,6 +45,8 @@ function rutasDeTienda() {
 const TABLA: Record<string, string> = {
     'Estrategia GET /estrategia/tareas': 'estrategia.ver',
     'Plan GET /estrategia/plan': 'estrategia.ver',
+    'Solicitudes GET /estrategia/solicitudes': 'estrategia.ver',
+    'Solicitudes POST /estrategia/solicitudes': 'solicitudes.crear',
     'Plan PUT /estrategia/plan/objetivo': 'estrategia.ver',
     'Plan POST /estrategia/plan/proyectos': 'estrategia.ver',
     'Plan PATCH /estrategia/plan/proyectos/:id': 'estrategia.ver',
