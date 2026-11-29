@@ -339,6 +339,20 @@ Pendientes por tienda gestionada (`strategy_tasks`) y sección «Estrategia».
 - **Falta de la fase 1:** resultados clave automáticos (catálogo, ventas, canales), elegir el aprobador principal y por tarea, y el aviso por correo.
 - Las tiendas de solo sincronización aún no ven «Estrategia» (necesitan solicitudes y reservas, fases 2 y 3).
 
+## 7d. Fase 2, primera parte: solicitudes (hecha)
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /estrategia/solicitudes` | `estrategia.ver` | Las de la tienda y los tipos disponibles |
+| `POST /estrategia/solicitudes` | `solicitudes.crear` (Editor y Dueño) | Envía una; máximo 20 por tienda al día |
+| `GET` · `PATCH /admin/solicitudes` | Super admin | Bandeja de lo abierto; contestar y cerrar |
+
+- **Correos:** al enviarla, al buzón del equipo (`SOLICITUDES_CORREOS`, por defecto `synkroaiecom@gmail.com`), a los super admins y a
+  los responsables de la tienda. Al terminarla, a quien la pidió.
+- **Gestionada:** nace además como pendiente del responsable principal; al quedar «listo» la solicitud se cierra sola.
+- **Solo sincronización:** ve «Estrategia» con capacitación, asesoría, pasar a gestión y sus solicitudes; las atiende el super admin.
+- **Falta:** pedirlas conversando con la IA, adjuntar archivos (hoy se pega un enlace) y reservar horario en el calendario.
+
 ## 8. API de la fase 1 (borrador original)
 
 Todas bajo la tienda activa y protegidas por `StoreAccessGuard`. «Agencia» = super admin o responsable asignado a la tienda; el
@@ -363,7 +377,7 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 |---|---|---|
 | 0 | **Hecha (servidor):** `Store.managed`, `StoreAssignment` (varios responsables, uno principal), acceso del responsable y registro de cambios | — |
 | 1 | **Hecho:** portafolio, objetivo, proyectos, pendientes (tablero), revisión y permisos. **Falta:** resultados automáticos, aprobador y avisos | Fase 0 |
-| 2 | Solicitudes: tipos, formulario, chat con IA, aprobación y correos | Fase 1 |
+| 2 | **Hecho:** solicitudes por formulario, solo sincronización y correos. **Falta:** chat con IA y adjuntos | Fase 1 |
 | 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye los descuentos y la fase 4 del MCP) | Fase 2 |
 | 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
 | 4 | Google: transcripción → resumen con IA y pendientes automáticos | Fase 3 |
