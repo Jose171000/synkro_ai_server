@@ -1,0 +1,248 @@
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, Repository } from 'typeorm';
+import { Store } from '../stores/entities/store.entity';
+import { StoreAssignment } from '../stores/entities/store-assignment.entity';
+import { StoreMember } from '../stores/entities/store-member.entity';
+import { User } from '../users/entities/user.entity';
+import { UserRole } from '../users/user-role';
+import { ActualizarTareaDto, CrearTareaDto } from './dto/tarea.dto';
+import { ESTADOS_DE_TAREA, StrategyTask } from './entities/strategy-task.entity';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+export const SIN_GESTION = 'Esta tienda no está en gestión.';
+export const SOLO_AGENCIA = 'Solo el equipo de Synkro puede crear o cambiar los pendientes.';
+
+const nombreDe = (u?: { name?: string; lastName?: string } | null) => (u ? `${u.name ?? ''} ${u.lastName ?? ''}`.trim() : null);
+
+/** La fecha de hoy en Lima (AAAA-MM-DD): lo vencido se cuenta con el día de la agencia, no con el del servidor. */
+export const hoyEnLima = (ahora = new Date()) => new Intl.DateTimeFormat('en-CA', { timeZone: 'America/Lima' }).format(ahora);
+
+export const estaVencida = (t: { dueDate: string | null; status: string }, hoy = hoyEnLima()) => t.status !== 'listo' && !!t.dueDate && t.dueDate < hoy;
+
+/** Las cifras de un conjunto de tareas: cuántas hay en cada estado, el avance y lo que pide atención. */
+export function resumenDeTareas(tareas: readonly Pick<StrategyTask, 'status' | 'dueDate' | 'needsConfirmation'>[], hoy = hoyEnLima()) {
+    const porEstado = Object.fromEntries(ESTADOS_DE_TAREA.map((e) => [e, tareas.filter((t) => t.status === e).length]));
+    return {
+        total: tareas.length,
+        porEstado,
+        avance: tareas.length ? Math.round((porEstado.listo / tareas.length) * 100) : null,
+        vencidas: tareas.filter((t) => estaVencida(t, hoy)).length,
+        porConfirmar: tareas.filter((t) => t.needsConfirmation && t.status !== 'listo').length,
+    };
+}
+
+/**
+ * Pendientes de las tiendas gestionadas (docs/modulo-gestion-estrategia.md). Crear, cambiar y borrar es solo de la agencia
+ * (superadmin o responsable de esa tienda), y por eso NO es un permiso del catálogo: el dueño de la tienda tiene todos esos.
+ * El cliente ve lo marcado como visible y nunca las notas internas.
+ */
+@Injectable()
+export class EstrategiaService {
+    constructor(
+        @InjectRepository(StrategyTask) private readonly tareas: Repository<StrategyTask>,
+        @InjectRepository(Store) private readonly stores: Repository<Store>,
+        @InjectRepository(StoreAssignment) private readonly asignaciones: Repository<StoreAssignment>,
+        @InjectRepository(StoreMember) private readonly miembros: Repository<StoreMember>,
+        @InjectRepository(User) private readonly users: Repository<User>,
+    ) { }
+
+    private async esSuperadmin(userId: string): Promise<boolean> {
+        return (await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } }))?.role === UserRole.ADMIN;
+    }
+
+    async esAgencia(userId: string, storeId: string): Promise<boolean> {
+        if (await this.esSuperadmin(userId)) return true;
+        return this.asignaciones.exist({ where: { store: { id: storeId, managed: true }, user: { id: userId } } });
+    }
+
+    private async exigirGestionada(storeId: string): Promise<void> {
+        const store = await this.stores.findOne({ where: { id: storeId }, select: { id: true, managed: true } });
+        if (!store?.managed) throw new ForbiddenException(SIN_GESTION);
+    }
+
+    private async exigirAgencia(userId: string, storeId: string): Promise<void> {
+        await this.exigirGestionada(storeId);
+        if (!(await this.esAgencia(userId, storeId))) throw new ForbiddenException(SOLO_AGENCIA);
+    }
+
+    private vista(t: StrategyTask, agencia: boolean) {
+        const base = {
+            id: t.id,
+            title: t.title,
+            description: t.description,
+            status: t.status,
+            side: t.side,
+            assigneeId: t.assignee?.id ?? null,
+            assigneeName: nombreDe(t.assignee),
+            executor: t.executor,
+            origin: t.origin,
+            dueDate: t.dueDate,
+            vencida: estaVencida(t),
+            needsConfirmation: t.needsConfirmation,
+            reviewComment: t.reviewComment,
+            reviewedAt: t.reviewedAt,
+            completedAt: t.completedAt,
+        };
+        return agencia ? { ...base, internalNote: t.internalNote, visibleToClient: t.visibleToClient } : base;
+    }
+
+    private async tarea(storeId: string, id: string): Promise<StrategyTask> {
+        const t = UUID.test(id ?? '') ? await this.tareas.findOne({ where: { id, store: { id: storeId } }, relations: { assignee: true } }) : null;
+        if (!t) throw new NotFoundException('Pendiente no encontrado.');
+        return t;
+    }
+
+    /** El tablero de una tienda: sus pendientes, sus cifras y, para la agencia, a quién se puede asignar. */
+    async tablero(userId: string, storeId: string) {
+        await this.exigirGestionada(storeId);
+        const agencia = await this.esAgencia(userId, storeId);
+        const filas = await this.tareas.find({
+            where: { store: { id: storeId }, ...(agencia ? {} : { visibleToClient: true }) },
+            relations: { assignee: true },
+            order: { createdAt: 'DESC' },
+        });
+        return {
+            agencia,
+            resumen: resumenDeTareas(filas),
+            tareas: filas.map((t) => this.vista(t, agencia)),
+            ...(agencia ? { personas: await this.personas(userId, storeId) } : {}),
+        };
+    }
+
+    /** A quién se puede asignar un pendiente: los responsables y quien está creando (lado agencia), los miembros (lado cliente). */
+    private async personas(userId: string, storeId: string) {
+        const [aCargo, miembros, yo] = await Promise.all([
+            this.asignaciones.find({ where: { store: { id: storeId } }, relations: { user: true }, order: { principal: 'DESC', createdAt: 'ASC' } }),
+            this.miembros.find({ where: { store: { id: storeId } }, relations: { user: true } }),
+            this.users.findOne({ where: { id: userId }, select: { id: true, name: true, lastName: true } }),
+        ]);
+        const synkro = aCargo.map((a) => ({ id: a.user.id, name: nombreDe(a.user)!, principal: a.principal }));
+        if (yo && !synkro.some((p) => p.id === yo.id)) synkro.push({ id: yo.id, name: nombreDe(yo)!, principal: false });
+        return { synkro, cliente: miembros.map((m) => ({ id: m.user.id, name: nombreDe(m.user)! })) };
+    }
+
+    /** Quién queda asignado. Sin decirlo, lo del equipo va al responsable principal (o a Synkro si no hay nadie). */
+    private async resolverAsignado(userId: string, storeId: string, side: string, assigneeId: string | null | undefined): Promise<User | null> {
+        const personas = await this.personas(userId, storeId);
+        if (assigneeId === undefined) {
+            const principal = side === 'synkro' ? personas.synkro.find((p) => p.principal) : undefined;
+            return principal ? ({ id: principal.id } as User) : null;
+        }
+        if (assigneeId === null) return null;
+        const permitidos = side === 'cliente' ? personas.cliente : personas.synkro;
+        if (!permitidos.some((p) => p.id === assigneeId)) {
+            throw new BadRequestException(side === 'cliente' ? 'Esa persona no es del equipo del cliente.' : 'Esa persona no está a cargo de esta tienda.');
+        }
+        return { id: assigneeId } as User;
+    }
+
+    private limpio(texto: string | undefined): string | null {
+        return (texto ?? '').trim() || null;
+    }
+
+    async crear(userId: string, storeId: string, dto: CrearTareaDto) {
+        await this.exigirAgencia(userId, storeId);
+        const side = dto.side ?? 'synkro';
+        const status = dto.status ?? 'por_hacer';
+        const title = dto.title.trim();
+        if (title.length < 3) throw new BadRequestException('Ponle un título al pendiente.');
+        const guardada = await this.tareas.save(this.tareas.create({
+            store: { id: storeId } as Store,
+            title,
+            description: this.limpio(dto.description),
+            internalNote: this.limpio(dto.internalNote),
+            status,
+            side,
+            assignee: await this.resolverAsignado(userId, storeId, side, dto.assigneeId),
+            executor: dto.executor ?? 'persona',
+            origin: 'manual',
+            dueDate: dto.dueDate ?? null,
+            // Lo que espera al cliente tiene que verlo.
+            visibleToClient: status === 'revision_cliente' || (dto.visibleToClient ?? true),
+            needsConfirmation: dto.needsConfirmation ?? false,
+            completedAt: status === 'listo' ? new Date() : null,
+            createdById: userId,
+        }));
+        return this.vista(await this.tarea(storeId, guardada.id), true);
+    }
+
+    async actualizar(userId: string, storeId: string, id: string, dto: ActualizarTareaDto) {
+        await this.exigirAgencia(userId, storeId);
+        const t = await this.tarea(storeId, id);
+        if (dto.title !== undefined) {
+            if (dto.title.trim().length < 3) throw new BadRequestException('Ponle un título al pendiente.');
+            t.title = dto.title.trim();
+        }
+        if (dto.description !== undefined) t.description = this.limpio(dto.description);
+        if (dto.internalNote !== undefined) t.internalNote = this.limpio(dto.internalNote);
+        const cambiaDeLado = dto.side !== undefined && dto.side !== t.side;
+        if (dto.side !== undefined) t.side = dto.side;
+        // Al cambiar de lado, quien la tenía ya no vale: se vuelve a resolver.
+        if (dto.assigneeId !== undefined || cambiaDeLado) t.assignee = await this.resolverAsignado(userId, storeId, t.side, dto.assigneeId);
+        if (dto.executor !== undefined) t.executor = dto.executor;
+        if (dto.dueDate !== undefined) t.dueDate = dto.dueDate;
+        if (dto.visibleToClient !== undefined) t.visibleToClient = dto.visibleToClient;
+        if (dto.needsConfirmation !== undefined) t.needsConfirmation = dto.needsConfirmation;
+        if (dto.status !== undefined && dto.status !== t.status) {
+            t.status = dto.status;
+            t.completedAt = dto.status === 'listo' ? new Date() : null;
+        }
+        if (t.status === 'revision_cliente') t.visibleToClient = true;
+        await this.tareas.save(t);
+        return this.vista(await this.tarea(storeId, id), true);
+    }
+
+    async eliminar(userId: string, storeId: string, id: string) {
+        await this.exigirAgencia(userId, storeId);
+        const t = await this.tarea(storeId, id);
+        await this.tareas.delete({ id: t.id });
+        return { removed: true };
+    }
+
+    /** La revisión del cliente. La ruta exige `estrategia.aprobar`. Aprobar la deja lista; pedir cambios la devuelve con un comentario. */
+    async revisar(userId: string, storeId: string, id: string, aprobar: boolean, comentario?: string) {
+        await this.exigirGestionada(storeId);
+        const t = await this.tarea(storeId, id);
+        const agencia = await this.esAgencia(userId, storeId);
+        if (!t.visibleToClient && !agencia) throw new NotFoundException('Pendiente no encontrado.');
+        const texto = this.limpio(comentario);
+        if (!aprobar && !texto) throw new BadRequestException('Escribe qué cambios necesitas.');
+        const ahora = new Date();
+        // Solo si sigue esperando revisión: dos clics (o dos personas) no la revisan dos veces.
+        const r = await this.tareas.update({ id: t.id, status: 'revision_cliente' }, {
+            status: aprobar ? 'listo' : 'en_curso',
+            reviewComment: texto,
+            reviewedById: userId,
+            reviewedAt: ahora,
+            completedAt: aprobar ? ahora : null,
+        });
+        if (!r.affected) throw new BadRequestException('Este pendiente ya no está esperando revisión.');
+        return this.vista(await this.tarea(storeId, id), agencia);
+    }
+
+    /** Las tiendas gestionadas de quien pregunta: todas para el superadmin, las que tiene a cargo para un responsable. */
+    async portafolio(userId: string) {
+        const admin = await this.esSuperadmin(userId);
+        const aCargo = admin ? [] : await this.asignaciones.find({ where: { user: { id: userId }, store: { managed: true } }, relations: { store: true } });
+        if (!admin && !aCargo.length) return [];
+        const tiendas = await this.stores.find({
+            where: admin ? { managed: true } : { managed: true, id: In(aCargo.map((a) => a.store.id)) },
+            relations: { owner: true },
+            order: { name: 'ASC' },
+        });
+        if (!tiendas.length) return [];
+        const ids = tiendas.map((t) => t.id);
+        const [tareas, responsables] = await Promise.all([
+            this.tareas.find({ where: { store: { id: In(ids) } }, relations: { store: true } }),
+            this.asignaciones.find({ where: { store: { id: In(ids) } }, relations: { store: true, user: true }, order: { principal: 'DESC', createdAt: 'ASC' } }),
+        ]);
+        return tiendas.map((s) => ({
+            id: s.id,
+            name: s.name,
+            account: s.owner?.nameCompany || nombreDe(s.owner) || '',
+            responsables: responsables.filter((a) => a.store.id === s.id).map((a) => ({ userId: a.user.id, name: nombreDe(a.user)!, principal: a.principal })),
+            ...resumenDeTareas(tareas.filter((t) => t.store.id === s.id)),
+        }));
+    }
+}

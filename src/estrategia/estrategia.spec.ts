@@ -1,0 +1,137 @@
+import 'reflect-metadata';
+import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
+import { UserRole } from '../users/user-role';
+import { EstrategiaService, hoyEnLima, resumenDeTareas, SIN_GESTION, SOLO_AGENCIA } from './estrategia.service';
+
+/**
+ * Lo que se protege: solo la agencia crea o cambia pendientes (el dueño de la tienda tampoco), el cliente no ve notas internas ni lo
+ * oculto, y una entrega solo se revisa una vez y con comentario al pedir cambios.
+ */
+
+const TIENDA = '11111111-1111-1111-1111-111111111111';
+const SIN = '22222222-2222-2222-2222-222222222222';
+const T1 = 'aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa';
+const T2 = 'bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb';
+
+function construir() {
+    const base = (id: string, extra: any) => ({
+        id, storeId: TIENDA, title: 'Algo', description: null, internalNote: 'nota interna', status: 'por_hacer', side: 'synkro', assignee: null,
+        executor: 'persona', origin: 'manual', dueDate: null, visibleToClient: true, needsConfirmation: false, reviewComment: null, ...extra,
+    });
+    const filas: any[] = [base(T1, { status: 'revision_cliente' }), base(T2, { visibleToClient: false, title: 'Oculta' })];
+    const tareas = {
+        find: jest.fn(async ({ where }: any) => filas.filter((t) => t.storeId === where.store.id && (where.visibleToClient === undefined || t.visibleToClient === where.visibleToClient))),
+        findOne: jest.fn(async ({ where }: any) => filas.find((t) => t.id === where.id && t.storeId === where.store.id) ?? null),
+        create: jest.fn((d: any) => ({ ...d, storeId: d.store.id })),
+        save: jest.fn(async (t: any) => { if (!t.id) { t.id = 'cccccccc-cccc-cccc-cccc-cccccccccccc'; filas.push(t); } return t; }),
+        update: jest.fn(async (where: any, cambios: any) => {
+            const t = filas.find((x) => x.id === where.id && x.status === where.status);
+            if (t) Object.assign(t, cambios);
+            return { affected: t ? 1 : 0 };
+        }),
+        delete: jest.fn(),
+    };
+    const usuarios: Record<string, any> = {
+        jefe: { id: 'jefe', role: UserRole.ADMIN, name: 'Jefa', lastName: '' },
+        marta: { id: 'marta', role: UserRole.USER, name: 'Marta', lastName: 'R' },
+        dueno: { id: 'dueno', role: UserRole.USER, name: 'Dueño', lastName: '' },
+    };
+    const stores = { findOne: jest.fn(async ({ where }: any) => ({ id: where.id, managed: where.id === TIENDA })), find: jest.fn(async () => []) };
+    const asignaciones = {
+        exist: jest.fn(async ({ where }: any) => where.user.id === 'marta' && where.store.id === TIENDA),
+        find: jest.fn(async ({ where }: any) => (where.store?.id === TIENDA ? [{ user: usuarios.marta, principal: true }] : [])),
+    };
+    const miembros = { find: jest.fn(async () => [{ user: usuarios.dueno }]) };
+    const users = { findOne: jest.fn(async ({ where }: any) => usuarios[where.id] ?? null) };
+    const service = new EstrategiaService(tareas as any, stores as any, asignaciones as any, miembros as any, users as any);
+    return { service, filas, tareas, stores };
+}
+
+describe('quién escribe los pendientes', () => {
+    it('el dueño de la tienda no crea, cambia ni borra: es solo de la agencia', async () => {
+        const { service } = construir();
+        await expect(service.crear('dueno', TIENDA, { title: 'Hola' })).rejects.toThrow(SOLO_AGENCIA);
+        await expect(service.actualizar('dueno', TIENDA, T1, { status: 'listo' })).rejects.toThrow(SOLO_AGENCIA);
+        await expect(service.eliminar('dueno', TIENDA, T1)).rejects.toThrow(SOLO_AGENCIA);
+    });
+
+    it('el superadmin y el responsable sí; lo del equipo cae por defecto en el responsable principal', async () => {
+        const { service, filas } = construir();
+        await service.crear('jefe', TIENDA, { title: 'Publicar productos' });
+        expect(filas[filas.length - 1].assignee).toEqual({ id: 'marta' });
+        await expect(service.actualizar('marta', TIENDA, T2, { status: 'en_curso' })).resolves.toMatchObject({ status: 'en_curso' });
+    });
+
+    it('lo del cliente no se asigna solo, y no se puede asignar a alguien ajeno a la tienda', async () => {
+        const { service, filas } = construir();
+        await service.crear('marta', TIENDA, { title: 'Enviar fotos', side: 'cliente' });
+        expect(filas[filas.length - 1].assignee).toBeNull();
+        await expect(service.crear('marta', TIENDA, { title: 'Otra', assigneeId: 'dueno' })).rejects.toBeInstanceOf(BadRequestException);
+        await expect(service.crear('marta', TIENDA, { title: 'Otra', side: 'cliente', assigneeId: 'marta' })).rejects.toBeInstanceOf(BadRequestException);
+    });
+
+    it('en una tienda de solo sincronización no hay pendientes, ni para el superadmin', async () => {
+        const { service } = construir();
+        await expect(service.tablero('jefe', SIN)).rejects.toThrow(SIN_GESTION);
+        await expect(service.crear('jefe', SIN, { title: 'Hola' })).rejects.toThrow(SIN_GESTION);
+    });
+});
+
+describe('qué ve el cliente', () => {
+    it('no ve lo oculto, las notas internas ni la lista de personas', async () => {
+        const { service } = construir();
+        const vista: any = await service.tablero('dueno', TIENDA);
+        expect(vista.agencia).toBe(false);
+        expect(vista.tareas.map((t: any) => t.id)).toEqual([T1]);
+        expect(JSON.stringify(vista)).not.toMatch(/nota interna|Oculta|personas|visibleToClient/);
+    });
+
+    it('la agencia lo ve todo', async () => {
+        const { service } = construir();
+        const vista: any = await service.tablero('marta', TIENDA);
+        expect(vista.tareas).toHaveLength(2);
+        expect(vista.tareas[0].internalNote).toBe('nota interna');
+        expect(vista.personas.cliente).toEqual([{ id: 'dueno', name: 'Dueño' }]);
+    });
+});
+
+describe('revisión de una entrega', () => {
+    it('pedir cambios exige un comentario y la devuelve a en curso', async () => {
+        const { service } = construir();
+        await expect(service.revisar('dueno', TIENDA, T1, false, '  ')).rejects.toBeInstanceOf(BadRequestException);
+        await expect(service.revisar('dueno', TIENDA, T1, false, 'Faltan fotos')).resolves.toMatchObject({ status: 'en_curso', reviewComment: 'Faltan fotos' });
+    });
+
+    it('aprobar la deja lista, registra quién, y no se revisa dos veces', async () => {
+        const { service, filas } = construir();
+        const r: any = await service.revisar('dueno', TIENDA, T1, true);
+        expect(r.status).toBe('listo');
+        expect(r.internalNote).toBeUndefined();
+        expect(filas[0].reviewedById).toBe('dueno');
+        await expect(service.revisar('dueno', TIENDA, T1, true)).rejects.toThrow(/ya no está esperando/);
+    });
+
+    it('el cliente no puede revisar lo que no ve', async () => {
+        const { service } = construir();
+        await expect(service.revisar('dueno', TIENDA, T2, true)).rejects.toBeInstanceOf(NotFoundException);
+    });
+});
+
+describe('cifras', () => {
+    it('avance, vencidas (con la fecha de Lima) y por confirmar', () => {
+        const r = resumenDeTareas([
+            { status: 'listo', dueDate: '2026-01-01', needsConfirmation: true },
+            { status: 'en_curso', dueDate: '2026-11-28', needsConfirmation: false },
+            { status: 'por_hacer', dueDate: '2026-11-29', needsConfirmation: true },
+        ] as any, '2026-11-29');
+        expect(r).toMatchObject({ total: 3, avance: 33, vencidas: 1, porConfirmar: 1 });
+        expect(resumenDeTareas([]).avance).toBeNull();
+        expect(hoyEnLima(new Date('2026-11-30T03:00:00Z'))).toBe('2026-11-29');
+    });
+
+    it('el portafolio de quien no es de la agencia está vacío', async () => {
+        const { service, stores } = construir();
+        expect(await service.portafolio('dueno')).toEqual([]);
+        expect(stores.find).not.toHaveBeenCalled();
+    });
+});

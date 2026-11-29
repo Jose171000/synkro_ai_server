@@ -28,6 +28,9 @@ export const PERMISOS = [
     // Ventas
     'ventas.registrar',
     'ventas.descargar',
+    // Gestión (solo tiene efecto en tiendas gestionadas). Crear pendientes NO está aquí: es solo de la agencia.
+    'estrategia.ver',
+    'estrategia.aprobar',
 ] as const;
 
 export type Permiso = (typeof PERMISOS)[number];
@@ -46,6 +49,7 @@ export const DEPENDENCIAS: Partial<Record<Permiso, readonly Permiso[]>> = {
     'cambios.aprobar': ['canales.ver'],
     'ventas.registrar': ['ventas.ver'],
     'ventas.descargar': ['ventas.ver'],
+    'estrategia.aprobar': ['estrategia.ver'],
 };
 
 /** Qué es cada permiso, para las pantallas y los informes. `delicado` pide una advertencia al darlo. */
@@ -65,6 +69,8 @@ export const DESCRIPCION_DE_PERMISOS: Record<Permiso, { titulo: string; ayuda: s
     'cambios.aprobar': { grupo: 'Canales', titulo: 'Aprobar cambios', ayuda: 'Aprobar o rechazar cambios y activar el modo revisión', delicado: true },
     'ventas.registrar': { grupo: 'Ventas', titulo: 'Registrar ventas', ayuda: 'Ventas manuales (crear, editar, eliminar, importar) y «Actualizar ventas ahora»' },
     'ventas.descargar': { grupo: 'Ventas', titulo: 'Descargar ventas', ayuda: 'Excel de ventas' },
+    'estrategia.ver': { grupo: 'Gestión', titulo: 'Ver la estrategia', ayuda: 'Pendientes y avance de la gestión de la tienda' },
+    'estrategia.aprobar': { grupo: 'Gestión', titulo: 'Aprobar entregas', ayuda: 'Aprobar o pedir cambios en lo que entrega Synkro', delicado: true },
 };
 
 /** Marca también lo que cada permiso necesita. */
@@ -79,7 +85,7 @@ export function cerrarDependencias(permisos: Iterable<Permiso>): Permiso[] {
     return PERMISOS.filter((p) => resultado.has(p));
 }
 
-const LECTOR: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'analiticas.ver', 'costos.ver'];
+const LECTOR: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'analiticas.ver', 'costos.ver', 'estrategia.ver'];
 const EDITOR: readonly Permiso[] = [
     ...LECTOR, 'ventas.contacto',
     'productos.editar', 'productos.eliminar', 'productos.descargar', 'inventario.editar',
@@ -97,9 +103,9 @@ export const permisosDeRol = (rol: StoreRole): Permiso[] => [...PERMISOS_DE_FABR
 
 /**
  * Lo que puede el responsable de la agencia en las tiendas gestionadas que tiene a cargo: lo de un Editor y además aprobar
- * cambios. No administra el equipo ni ve el plan (eso se comprueba por rol de dueño). Ver docs/modulo-gestion-estrategia.md.
+ * cambios y entregas. No administra el equipo ni ve el plan (eso se comprueba por rol de dueño). Ver docs/modulo-gestion-estrategia.md.
  */
-export const PERMISOS_DEL_RESPONSABLE: readonly Permiso[] = cerrarDependencias([...EDITOR, 'cambios.aprobar']);
+export const PERMISOS_DEL_RESPONSABLE: readonly Permiso[] = cerrarDependencias([...EDITOR, 'cambios.aprobar', 'estrategia.aprobar']);
 export const NOMBRE_DEL_RESPONSABLE = 'Responsable Synkro';
 
 export const NOMBRE_DE_ROL_DE_FABRICA: Record<StoreRole, string> = { viewer: 'Lector', editor: 'Editor', owner: 'Dueño' };

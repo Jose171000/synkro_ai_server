@@ -17,6 +17,7 @@ export const SECTION_DEFINITIONS = [
     { id: 'marketplaces', label: 'Marketplaces', always: false },
     { id: 'crm', label: 'CRM', always: false },
     { id: 'analytics', label: 'Analíticas', always: false },
+    { id: 'estrategia', label: 'Estrategia', always: false },
     { id: 'settings', label: 'Configuración', always: true },
 ] as const;
 

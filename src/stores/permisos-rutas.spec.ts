@@ -6,10 +6,11 @@ import { FalabellaPrepController } from '../ai/falabella-prep.controller';
 import { DashboardController } from '../dashboard/dashboard.controller';
 import { ExportController } from '../export/export.controller';
 import { ReportsController } from '../reports/reports.controller';
+import { EstrategiaController } from '../estrategia/estrategia.controller';
 import { STORE_PERMISSION_KEY, STORE_ROLE_KEY, StoreAccessGuard } from './store-access.guard';
 import { esPermiso } from './permissions';
 
-const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController];
+const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController];
 const VERBOS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
 /** Cada ruta de la aplicación que depende de una tienda, con el guard de tienda y su permiso, según Nest. */
@@ -40,6 +41,12 @@ function rutasDeTienda() {
  * prueba falla a propósito: quien lo haga debe actualizar la tabla a la vista de todos.
  */
 const TABLA: Record<string, string> = {
+    'Estrategia GET /estrategia/tareas': 'estrategia.ver',
+    // Escribir exige además ser de la agencia (estrategia.spec.ts): no es un permiso que el cliente pueda tener.
+    'Estrategia POST /estrategia/tareas': 'estrategia.ver',
+    'Estrategia PATCH /estrategia/tareas/:id': 'estrategia.ver',
+    'Estrategia DELETE /estrategia/tareas/:id': 'estrategia.ver',
+    'Estrategia POST /estrategia/tareas/:id/revision': 'estrategia.aprobar',
     'Sync GET /sync/connections': 'canales.ver',
     'Sync GET /sync/ripley/diagnostico': 'canales.conectar',
     'Sync GET /sync/ripley/categorias': 'canales.conectar',

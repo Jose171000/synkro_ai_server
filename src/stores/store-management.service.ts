@@ -75,6 +75,36 @@ export class StoreManagementService {
         });
     }
 
+    /**
+     * Lo mismo para varias tiendas a la vez, todo o nada: pasarlas a gestión o a sincronización y, si se indica, asignarles un
+     * responsable (solo a tiendas gestionadas).
+     */
+    async enLote(actorId: string, cambios: { storeIds: string[]; managed?: boolean; userId?: string; area?: string; principal?: boolean }) {
+        const ids = [...new Set(cambios.storeIds)];
+        const { managed, userId } = cambios;
+        if (managed === undefined && !userId) throw new BadRequestException('No hay nada que cambiar.');
+        if (managed === false && userId) throw new BadRequestException('No se asignan responsables a tiendas de solo sincronización.');
+        return this.stores.manager.transaction(async (manager) => {
+            const user = userId ? await this.responsableValido(manager, userId) : null;
+            let cambiadas = 0;
+            for (const id of ids) {
+                const store = await this.tienda(id, manager);
+                let gestionada = store.managed;
+                if (managed !== undefined && managed !== gestionada) {
+                    await manager.update(Store, { id }, { managed });
+                    await this.anotar(manager, id, actorId, managed ? 'pasar_a_gestion' : 'quitar_de_gestion');
+                    gestionada = managed;
+                    cambiadas++;
+                }
+                if (user) {
+                    if (!gestionada) throw new BadRequestException(`«${store.name}» no está en gestión: pásala a gestión primero.`);
+                    await this.asignarEn(manager, actorId, id, user, cambios.area, cambios.principal);
+                }
+            }
+            return { stores: ids.length, changed: cambiadas, assigned: user ? ids.length : 0 };
+        });
+    }
+
     private async responsableValido(manager: EntityManager, userId: string): Promise<User> {
         const user = UUID.test(userId ?? '')
             ? await manager.findOne(User, { where: { id: userId }, select: { id: true, name: true, lastName: true, isActive: true, approvalStatus: true } })

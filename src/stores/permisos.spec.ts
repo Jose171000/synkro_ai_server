@@ -14,11 +14,13 @@ const ACORDADO: Record<StoreRole, Partial<Record<Permiso, boolean>>> = {
         'productos.ver': true, 'canales.ver': true, 'ventas.ver': true, 'analiticas.ver': true, 'costos.ver': true,
         'ventas.contacto': false, 'productos.editar': false, 'productos.eliminar': false, 'productos.descargar': false, 'inventario.editar': false,
         'canales.publicar': false, 'canales.conectar': false, 'cambios.aprobar': false, 'ventas.registrar': false, 'ventas.descargar': false,
+        'estrategia.ver': true, 'estrategia.aprobar': false,
     },
     editor: {
         'productos.ver': true, 'canales.ver': true, 'ventas.ver': true, 'analiticas.ver': true, 'costos.ver': true,
         'ventas.contacto': true, 'productos.editar': true, 'productos.eliminar': true, 'productos.descargar': true, 'inventario.editar': true,
         'canales.publicar': true, 'canales.conectar': false, 'cambios.aprobar': false, 'ventas.registrar': true, 'ventas.descargar': true,
+        'estrategia.ver': true, 'estrategia.aprobar': false,
     },
     owner: Object.fromEntries(PERMISOS.map((p) => [p, true])),
 };
@@ -52,7 +54,7 @@ describe('catálogo de permisos', () => {
     it('todo permiso tiene descripción y los delicados están marcados', () => {
         for (const p of PERMISOS) expect(DESCRIPCION_DE_PERMISOS[p].titulo.length).toBeGreaterThan(3);
         const delicados = PERMISOS.filter((p) => DESCRIPCION_DE_PERMISOS[p].delicado);
-        expect(delicados).toEqual(['productos.eliminar', 'canales.publicar', 'canales.conectar', 'cambios.aprobar']);
+        expect(delicados).toEqual(['productos.eliminar', 'canales.publicar', 'canales.conectar', 'cambios.aprobar', 'estrategia.aprobar']);
     });
 
     it('un conjunto igual al de un rol de fábrica es ese rol; si falta o sobra uno, es personalizado', () => {

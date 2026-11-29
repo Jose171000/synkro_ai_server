@@ -4,7 +4,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { UserRole } from '../users/user-role';
-import { AsignarResponsableDto, CambiarGestionDto } from './dto/gestion.dto';
+import { AsignarResponsableDto, CambiarGestionDto, GestionEnLoteDto } from './dto/gestion.dto';
 import { StoreManagementService } from './store-management.service';
 
 /** Qué gestiona la agencia: solo superadmin. */
@@ -20,6 +20,12 @@ export class StoreManagementController {
     @ApiOperation({ summary: 'Todas las tiendas, gestionadas o no, con su cuenta y sus responsables' })
     listar() {
         return this.gestion.listar();
+    }
+
+    @Post('lote')
+    @ApiOperation({ summary: 'Cambia la gestión y/o asigna un responsable a varias tiendas a la vez' })
+    enLote(@Body() dto: GestionEnLoteDto, @Req() req) {
+        return this.gestion.enLote(req.user.id, dto);
     }
 
     @Patch('tiendas/:storeId')

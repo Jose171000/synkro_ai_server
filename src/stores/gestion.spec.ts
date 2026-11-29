@@ -58,8 +58,8 @@ function construir(opciones: { miembros?: { storeId: string; userId: string; rol
 }
 
 describe('permisos del responsable', () => {
-    it('son los de un editor más aprobar cambios: sin conectar canales', () => {
-        expect([...PERMISOS_DEL_RESPONSABLE].sort()).toEqual([...permisosDeRol('editor'), 'cambios.aprobar'].sort());
+    it('son los de un editor más aprobar cambios y entregas: sin conectar canales', () => {
+        expect([...PERMISOS_DEL_RESPONSABLE].sort()).toEqual([...permisosDeRol('editor'), 'cambios.aprobar', 'estrategia.aprobar'].sort());
         expect(PERMISOS_DEL_RESPONSABLE).not.toContain('canales.conectar');
     });
 });
