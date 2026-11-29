@@ -248,16 +248,28 @@ Casos a cubrir: sin transcripción (no se activó o nadie entró) → estado «s
 mano; varias conexiones a la misma sala → se juntan en orden; reunión reprogramada o cancelada → se actualiza el mismo `Meeting`;
 reuniones creadas a mano en Google Calendar → no se traen (solo las agendadas desde Synkro).
 
-### 7.3 Condiciones que hay que verificar **antes** de construir
+### 7.3 Prueba real (2026-11-29)
 
-- ~~Que el plan de Google Workspace incluya transcripciones y notas de Gemini en Meet, y que estén activadas en la organización.~~
-  **Confirmado por el dueño**: el Workspace las tiene activas.
-- Que la app de Google Cloud sea **interna** a la organización. Los permisos para leer reuniones son «sensibles» para Google y, en
-  una app externa, exigen verificación. Leer el texto por la API de Meet evita los permisos de Drive, que son «restringidos».
-- Sin documentar en lo revisado, se confirma con la prueba: que la transcripción arranque sola cuando la cuenta organizadora **no**
-  entra a la reunión, y cuánto tarda en estar lista.
-- **Primera prueba, antes de construir el resto:** crear una reunión desde un script, hacerla con dos personas y traer su
-  transcripción.
+Con la cuenta gmail de la agencia (plan pagado), un proyecto de Google Cloud en modo prueba y un script fuera del repositorio.
+
+| Qué se probó | Resultado |
+|---|---|
+| Crear el evento con Meet desde la app | Funciona |
+| Activar la transcripción automática por la API | Funciona |
+| Invitados entran sin la cuenta organizadora | Quedan esperando admisión; con `accessType: OPEN` entran |
+| Transcribir **sin** la cuenta organizadora en la llamada | **No arranca** |
+| Transcribir con la cuenta organizadora dentro | Arranca sola |
+| Traer el texto con nombres por la API de Meet (sin permisos de Drive) | Funciona; llegó pocos minutos después de salir |
+| Calidad en español (marcado «alfa») | Entendible; los nombres propios pueden salir mal («Synkro») |
+
+Consecuencias:
+
+- Alguien tiene que entrar **con la cuenta organizadora** para que haya transcripción, y entonces todo lo que diga sale a nombre de
+  esa cuenta, no de la persona. Falta resolver cómo atiende cada responsable (sección 11).
+- La sala debe quedar abierta (`OPEN`): quien tenga el enlace entra.
+- El texto llega en dos tiempos (primero «finalizada» sin líneas): el proceso reintenta mientras venga vacío.
+- Antes de usarlo en la plataforma: publicar la app de Google (pide página y política de privacidad; en modo prueba el acceso
+  caduca a los 7 días) y crear un cliente de tipo «Aplicación web».
 
 ## 8. API de la fase 1 (borrador)
 
@@ -312,3 +324,5 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
 7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
+8. La transcripción solo arranca con la cuenta organizadora dentro (sección 7.3): ¿entra el responsable con esa cuenta, se prueba a
+   hacerlo coanfitrión, o cada responsable organiza sus reuniones con su propia cuenta?
