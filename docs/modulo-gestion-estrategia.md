@@ -1,8 +1,8 @@
 # Módulo de Gestión (Estrategia)
 
-Módulo para las tiendas que Synkro AI **gestiona** (marketplaces, carga y optimización de productos, sincronización con otras
-herramientas). No es para quien solo usa la sincronización y la creación de datos. Su propósito es que la agencia y el cliente
-sepan en todo momento **dónde está la gestión**: qué objetivo se persigue, qué proyectos lo mueven, qué tareas faltan, qué se
+Módulo pensado para las tiendas que Synkro AI **gestiona** (marketplaces, carga y optimización de productos, sincronización con
+otras herramientas); quien solo usa la sincronización ve una versión reducida (sección 1b). Su propósito principal es que la
+agencia y el cliente sepan en todo momento **dónde está la gestión**: qué objetivo se persigue, qué proyectos lo mueven, qué tareas faltan, qué se
 acordó en cada reunión y qué pidió el cliente.
 
 Mockup: https://claude.ai/artifact/YLFyWfCchEGCW9sEovGtRD (Portafolio por cuenta y tienda, Objetivos, Proyecto, Reunión, Vista del
@@ -24,7 +24,7 @@ Casos que deben funcionar:
 - Una cuenta SaaS con una sola tienda gestionada y otras que solo usan la sincronización.
 - Una tienda que entra a la cartera «como una tienda más», sin importar su cuenta.
 
-El módulo solo aparece en tiendas con `managed = true`. El avance de una cuenta se calcula agregando sus tiendas gestionadas.
+El módulo aparece en todas las tiendas, en versión completa si `managed = true` y reducida si no. El avance de una cuenta se calcula agregando sus tiendas gestionadas.
 
 **Super admin:** ve **todas** las cuentas y tiendas, gestionadas o no, y es el único que cambia `managed`:
 
@@ -35,6 +35,25 @@ El módulo solo aparece en tiendas con `managed = true`. El avance de una cuenta
 
 **Vista del cliente:** el avance del objetivo y el próximo horario libre están visibles en todas sus pestañas, con «Reservar
 reunión» siempre a un clic, y el avance de cada resultado clave en el resumen.
+
+## 1b. Tiendas de solo sincronización
+
+«Estrategia» también aparece, con lo que el cliente puede usar sin que el equipo gestione su cuenta.
+
+| Sección | Gestionada | Solo sincronización |
+|---|:-:|:-:|
+| Objetivos, resultados y proyectos | Sí | No |
+| Reuniones de seguimiento, transcripciones y acuerdos | Sí | No |
+| Responsables asignados | Sí | No |
+| Solicitudes | Todos los tipos | Ayuda con la app, capacitación, asesoría y cambiar de plan |
+| Tareas de la IA sobre sus productos | Sí | Sí |
+| Reservar reunión | Seguimiento | Capacitación, asesoría o pasar a gestión |
+
+- La portada explica qué suma la gestión e invita a reservar o a pedir el cambio de plan.
+- Sus solicitudes y reservas **no tienen responsable**: llegan al super admin y al buzón común. No crean tareas de proyecto.
+- Las reuniones de este tipo **no** generan transcripción, resumen ni pendientes en la plataforma.
+- «Quiero pasar a gestión» se marca en el Portafolio. Pedirlo no cambia nada: solo el super admin pasa la tienda a gestión.
+- Si una tienda deja de estar gestionada, su historial se oculta mientras esté en solo sincronización.
 
 ## 2. Personas y permisos
 
@@ -60,7 +79,7 @@ asignado a una tienda.
 
 ### 2.2 Qué puede hacer cada uno en el módulo
 
-| Quién | Ver avance | Enviar solicitudes y reservar | Aprobar cambios | Gestionar objetivos, proyectos y tareas |
+| Quién | Ver avance | Enviar solicitudes y reservar | Aprobar entregas y cambios | Gestionar objetivos, proyectos y tareas |
 |---|:-:|:-:|:-:|:-:|
 | Super admin | Sí | Sí | Sí | Sí, en todas |
 | Responsable | Sí | Sí | Sí | Sí, en sus tiendas |
@@ -71,14 +90,15 @@ asignado a una tienda.
 
 ### 2.3 Permisos nuevos del catálogo de tienda
 
-Van en `src/stores/permissions.ts`, en un grupo «Gestión», y solo tienen efecto en tiendas gestionadas.
+Van en `src/stores/permissions.ts`, en un grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. `estrategia.ver`
+solo tiene efecto en tiendas gestionadas; los otros tres también en las de solo sincronización.
 
 | Permiso | Qué permite | Lector | Editor | Dueño |
 |---|---|:-:|:-:|:-:|
 | `estrategia.ver` | Ver objetivos, proyectos, tareas y reuniones visibles al cliente | Sí | Sí | Sí |
 | `solicitudes.crear` | Enviar solicitudes (formulario o chat) | No | Sí | Sí |
 | `reuniones.reservar` | Reservar una reunión viendo la disponibilidad | No | Sí | Sí |
-| `solicitudes.aprobar` ⚠ | Aprobar acciones que la IA dejó listas para ejecutar | No | No | Sí |
+| `estrategia.aprobar` ⚠ | Aprobar o pedir cambios en entregas, y aprobar lo que la IA dejó listo para ejecutar | No | No | Sí |
 
 Los roles personalizados que ya existen no reciben nada hasta que el dueño marque esos permisos.
 
@@ -86,7 +106,16 @@ Los roles personalizados que ya existen no reciben nada hasta que el dueño marq
 permisos del catálogo, así que el cliente podría editar el trabajo de la agencia. Se comprueba aparte: super admin, o responsable
 asignado a esa tienda.
 
-### 2.4 Cómo se resuelve el acceso
+### 2.4 Quién aprueba
+
+- Cada tienda tiene un **aprobador principal**: por defecto el Dueño; se puede cambiar por otro miembro con `estrategia.aprobar`.
+- Cada tarea en revisión puede llevar un aprobador distinto (`Task.reviewer`); si no, es el principal.
+- El correo llega al aprobador asignado. Otra persona con el permiso también puede aprobar.
+- Si quien aprueba pierde el permiso o sale de la tienda, vuelve a ser el Dueño.
+- Se registra quién aprobó o pidió cambios, y cuándo. Para aprobar hay que iniciar sesión: no hay enlaces sin cuenta.
+- La tarjeta muestra por separado «Aprueba» (cliente) y «A cargo» (agencia).
+
+### 2.5 Cómo se resuelve el acceso
 
 - Se reutiliza `StoreAccessGuard`: la tienda activa llega en `X-Store-Id` y se comprueba contra la base en cada petición.
 - El equipo de la agencia **no** entra como `StoreMember` del cliente: se asigna aparte, para que el cliente no lo pueda editar ni
@@ -103,15 +132,15 @@ asignado a esa tienda.
 Todas las tablas llevan `store` (FK) salvo las de configuración de la agencia.
 
 ```
-Store ──┬─ StoreAssignment (store, user, función, principal)  uno o varios responsables por tienda
-        ├─ Objective (título, periodo, estado, dueño)       objetivo principal y por responsable
-        │    └─ KeyResult (tipo: auto|manual, fuente, meta, valor)
-        ├─ Project (objetivo, keyResult?, responsable, fechas, plantilla, modo de avance)
-        │    └─ Task (estado, responsable, vence, origen, visibleToClient)
-        ├─ Meeting (evento Google, inicio/fin, enlace Meet, resumen, transcripción)
-        │    └─ ActionItem → Task
-        └─ Request (tipo, datos del esquema, estado, tarea creada)
-             └─ RequestMessage (conversación con la IA)
+Store (managed, approver) ──┬─ StoreAssignment (store, user, función, principal)  uno o varios responsables por tienda
+                            ├─ Objective (título, periodo, estado, dueño)       objetivo principal y por responsable
+                            │    └─ KeyResult (tipo: auto|manual, fuente, meta, valor)
+                            ├─ Project (objetivo, keyResult?, responsable, fechas, plantilla, modo de avance)
+                            │    └─ Task (estado, responsable, reviewer, vence, origen, visibleToClient)
+                            ├─ Meeting (evento Google, inicio/fin, enlace Meet, resumen, transcripción)
+                            │    └─ ActionItem → Task
+                            └─ Request (tipo, datos del esquema, estado, tarea creada)
+                                 └─ RequestMessage (conversación con la IA)
 RequestType (definición de campos requeridos)               catálogo de la agencia
 ```
 
@@ -129,7 +158,7 @@ Para no discutir cada vez qué significa un número:
 2. **Avance del objetivo** = promedio de sus resultados clave.
 3. **En riesgo:** el proyecto tiene alguna tarea vencida, **o** su avance es menor al esperado por fechas
    (`esperado = días transcurridos / duración`). Sin fechas no se califica.
-4. **Revisión del cliente:** aprobar mueve la tarea a `listo`. Pedir cambios la devuelve a `en_curso` y **exige un comentario**.
+4. **Revisión del cliente** (exige `estrategia.aprobar`, sección 2.4): aprobar mueve la tarea a `listo`. Pedir cambios la devuelve a `en_curso` y **exige un comentario**.
 5. Un proyecto aporta a **un** resultado clave principal; opcionalmente a más.
 
 ## 5. Solicitudes: un esquema, dos pantallas
@@ -143,9 +172,9 @@ Parte de lo que hoy hace «Enviar solicitud» en `synkroai.com/laihome/` (tipo d
   llena el **mismo** esquema. Los dos caminos producen el mismo `Request`, así no hay lógica doble.
 - **Crear un producto:** la IA pide nombre, descripción, imágenes, precio, SKU y canales, y reutiliza la creación y publicación
   que Synkro ya tiene.
-- **Ejecución:** cuando la IA puede hacerlo, deja la acción **como propuesta**; alguien con `solicitudes.aprobar` la aprueba
+- **Ejecución:** cuando la IA puede hacerlo, deja la acción **como propuesta**; alguien con `estrategia.aprobar` la aprueba
   antes de tocar un canal real (igual que el modo revisión de la tienda). No se ejecuta sola.
-- Toda solicitud queda en la bitácora de la tienda y se convierte en una `Task` (origen `solicitud`).
+- Toda solicitud queda en la bitácora de la tienda y, en tiendas gestionadas, se convierte en una `Task` (origen `solicitud`).
 
 ## 5b. Tareas de la IA y MCP
 
@@ -192,6 +221,8 @@ Reglas de toda acción que cambie algo:
 
 ### 7.2 Transcripción y notas → pendientes
 
+Solo en tiendas gestionadas.
+
 1. Al terminar la reunión, un proceso con reintentos busca la transcripción de Meet y el documento de notas de Gemini.
 2. Se guardan en el `Meeting`. La transcripción completa es **interna**; el cliente ve el resumen y los acuerdos.
 3. El motor de IA extrae los acuerdos y crea `ActionItem` → `Task`, asignando por el nombre mencionado, el tipo de actividad y
@@ -219,7 +250,7 @@ resto usa `@RequirePermission`.
 | `GET /estrategia/proyectos/:id` | `estrategia.ver` | Proyecto con avance calculado y tareas |
 | `POST /estrategia/proyectos` | Agencia | Crear proyecto |
 | `POST /estrategia/tareas` · `PATCH /estrategia/tareas/:id` | Agencia | Crear y mover tareas |
-| `POST /estrategia/tareas/:id/revision` | `estrategia.ver` (cliente) | Aprobar o pedir cambios |
+| `POST /estrategia/tareas/:id/revision` | `estrategia.aprobar` | Aprobar o pedir cambios |
 
 El portafolio cruza varias tiendas, así que se resuelve por el rol global (super admin o responsable) y filtra por
 `StoreAssignment`, no por `X-Store-Id`.
@@ -250,7 +281,7 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 ## 11. Decisiones abiertas
 
 1. ¿Responsable puede ser cualquier usuario que el super admin asigne, o hace falta además un rol de plataforma «Agencia»? Y en sus
-   tiendas, ¿está bien que pueda lo de un Editor más aprobar cambios (sección 2.4)?
+   tiendas, ¿está bien que pueda lo de un Editor más aprobar cambios (sección 2.5)?
 2. ¿Las reglas de la sección 4 (riesgo, revisión del cliente, avance) están bien tal como se proponen?
 3. ~~¿El Workspace de Google tiene activas las transcripciones y notas de Gemini en Meet?~~ **Resuelta: sí.** Queda por verificar
    que la app de Google Cloud pueda ser interna a la organización (sección 7.3).
@@ -258,3 +289,4 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 5. ¿Qué tipos de solicitud, además de los cinco iniciales, necesitan campos obligatorios propios?
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
+7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
