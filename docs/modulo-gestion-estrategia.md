@@ -43,7 +43,9 @@ reunión» siempre a un clic, y el avance de cada resultado clave en el resumen.
 | Sección | Gestionada | Solo sincronización |
 |---|:-:|:-:|
 | Objetivos, resultados y proyectos | Sí | No |
-| Reuniones de seguimiento, transcripciones y acuerdos | Sí | No |
+| Reuniones de seguimiento y acuerdos convertidos en tareas | Sí | No |
+| Resumen y puntos clave de sus reuniones (IA) | Sí | Sí, en asesoría y evaluación |
+| Transcripción completa | No (interna) | Sí, en asesoría y evaluación |
 | Responsables asignados | Sí | No |
 | Solicitudes | Todos los tipos | Ayuda con la app, capacitación, asesoría y cambiar de plan |
 | Tareas de la IA sobre sus productos | Sí | Sí |
@@ -51,7 +53,9 @@ reunión» siempre a un clic, y el avance de cada resultado clave en el resumen.
 
 - La portada explica qué suma la gestión e invita a reservar o a pedir el cambio de plan.
 - Sus solicitudes y reservas **no tienen responsable**: llegan al super admin y al buzón común. No crean tareas de proyecto.
-- Las reuniones de este tipo **no** generan transcripción, resumen ni pendientes en la plataforma.
+- En **asesorías** y reuniones de **evaluación** (para pasar a gestión) el cliente ve primero el **resumen y los puntos clave**,
+  hechos con IA, y debajo, plegada, la transcripción. No generan tareas de proyecto.
+- El cliente ve todo lo dicho en la reunión: quien atiende debe saberlo antes de empezar.
 - «Quiero pasar a gestión» se marca en el Portafolio. Pedirlo no cambia nada: solo el super admin pasa la tienda a gestión.
 - Si una tienda deja de estar gestionada, su historial se oculta mientras esté en solo sincronización.
 
@@ -90,8 +94,8 @@ asignado a una tienda.
 
 ### 2.3 Permisos nuevos del catálogo de tienda
 
-Van en `src/stores/permissions.ts`, en un grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. `estrategia.ver`
-solo tiene efecto en tiendas gestionadas; los otros tres también en las de solo sincronización.
+Van en `src/stores/permissions.ts`, en un grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. Los cuatro
+valen también en las tiendas de solo sincronización, sobre lo que ahí existe (sección 1b).
 
 | Permiso | Qué permite | Lector | Editor | Dueño |
 |---|---|:-:|:-:|:-:|
@@ -221,10 +225,11 @@ Reglas de toda acción que cambie algo:
 
 ### 7.2 Transcripción y notas → pendientes
 
-Solo en tiendas gestionadas.
+En tiendas gestionadas, y en las asesorías y evaluaciones de solo sincronización (que no crean tareas, sección 1b). El resumen y
+los puntos clave los hace la IA a partir de la transcripción, con las notas de Gemini como apoyo, y son lo primero que se muestra.
 
 1. Al terminar la reunión, un proceso con reintentos busca la transcripción de Meet y el documento de notas de Gemini.
-2. Se guardan en el `Meeting`. La transcripción completa es **interna**; el cliente ve el resumen y los acuerdos.
+2. Se guardan en el `Meeting`. En tiendas gestionadas la transcripción completa es **interna** y el cliente ve el resumen y los acuerdos.
 3. El motor de IA extrae los acuerdos y crea `ActionItem` → `Task`, asignando por el nombre mencionado, el tipo de actividad y
    el proyecto. Lo que no se pueda asignar con seguridad va al responsable principal de la tienda con la etiqueta «por confirmar».
 
@@ -289,4 +294,4 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 5. ¿Qué tipos de solicitud, además de los cinco iniciales, necesitan campos obligatorios propios?
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
-7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
+7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes? ¿Las capacitaciones también llevan resumen y transcripción?
