@@ -8,8 +8,8 @@ acordó en cada reunión y qué pidió el cliente.
 Mockup: https://claude.ai/artifact/YLFyWfCchEGCW9sEovGtRD (Portafolio por cuenta y tienda, Objetivos, Proyecto, Reunión, Vista del
 cliente, Solicitudes con chat, formulario y tareas de la IA, y Reservar reunión). Los datos son de ejemplo.
 
-> **Estado:** fase 0 en el servidor (tiendas gestionadas, responsables y su acceso; sin pantallas todavía). El resto es diseño y
-> nada de ello se aplica sin aprobación (ver las decisiones abiertas al final).
+> **Estado:** en producción la fase 0 (tiendas gestionadas y responsables, con su pantalla y cambios en lote) y la primera parte de
+> la fase 1 (sección «Estrategia»: portafolio y pendientes). El resto es diseño (ver las decisiones abiertas al final).
 
 ## 1. Cuenta, tienda y «gestionada»
 
@@ -95,8 +95,8 @@ asignado a una tienda.
 
 ### 2.3 Permisos nuevos del catálogo de tienda
 
-Entran en la **fase 1**, junto con las pantallas que los usan. Van en `src/stores/permissions.ts`, en un grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. Los cuatro
-valen también en las tiendas de solo sincronización, sobre lo que ahí existe (sección 1b).
+Están en `src/stores/permissions.ts`, grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. Ya existen
+`estrategia.ver` y `estrategia.aprobar`; `solicitudes.crear` y `reuniones.reservar` entrarán con sus pantallas (fases 2 y 3).
 
 | Permiso | Qué permite | Lector | Editor | Dueño |
 |---|---|:-:|:-:|:-:|
@@ -317,7 +317,24 @@ Consecuencias:
 `GET /stores` incluye las tiendas a cargo, con `managed` y `responsable`. Ninguna tienda quedó marcada como gestionada al migrar.
 Cualquier cuenta activa y aprobada puede ser asignada: conviene asignar solo a personas del equipo.
 
-## 8. API de la fase 1 (borrador)
+## 7c. Fase 1, primera parte (hecha)
+
+Pendientes por tienda gestionada (`strategy_tasks`) y sección «Estrategia».
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /estrategia/portafolio` | Super admin o responsable | Sus tiendas gestionadas con avance, vencidos y por confirmar |
+| `GET /estrategia/tareas` | `estrategia.ver` | Tablero de la tienda; el cliente solo ve lo visible, sin notas internas |
+| `POST` · `PATCH` · `DELETE /estrategia/tareas` | Agencia | Crear, mover y borrar |
+| `POST /estrategia/tareas/:id/revision` | `estrategia.aprobar` | Aprobar, o pedir cambios con comentario |
+| `POST /admin/gestion/lote` | Super admin | Varias tiendas a la vez, todo o nada |
+
+- Sin indicar persona, lo del equipo va al responsable principal; sin responsables, queda como «Synkro».
+- La marca «lo puede ejecutar la IA» es informativa: todavía no ejecuta nada.
+- **Falta de la fase 1:** objetivos y resultados clave, proyectos, elegir el aprobador principal y por tarea, y el aviso por correo.
+- Las tiendas de solo sincronización aún no ven «Estrategia» (necesitan solicitudes y reservas, fases 2 y 3).
+
+## 8. API de la fase 1 (borrador de objetivos y proyectos)
 
 Todas bajo la tienda activa y protegidas por `StoreAccessGuard`. «Agencia» = super admin o responsable asignado a la tienda; el
 resto usa `@RequirePermission`.
@@ -340,7 +357,7 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 | Fase | Contenido | Depende de |
 |---|---|---|
 | 0 | **Hecha (servidor):** `Store.managed`, `StoreAssignment` (varios responsables, uno principal), acceso del responsable y registro de cambios | — |
-| 1 | Portafolio, Objetivos, Proyecto (tablero) y Tareas, con las reglas de las secciones 4 y 4b, y los permisos nuevos | Fase 0 |
+| 1 | **Hecho:** portafolio, pendientes (tablero), revisión del cliente y permisos. **Falta:** objetivos, proyectos, aprobador y avisos | Fase 0 |
 | 2 | Solicitudes: tipos, formulario, chat con IA, aprobación y correos | Fase 1 |
 | 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye los descuentos y la fase 4 del MCP) | Fase 2 |
 | 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
