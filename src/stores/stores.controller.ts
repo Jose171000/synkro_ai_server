@@ -4,13 +4,14 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { AcceptInvitationDto, asignacionDe, ChangeRoleDto, CreateRoleDto, CreateStoreDto, InviteDto, PublicLinkDto, UpdateRoleDto } from './dto/store.dto';
 import { StoresService } from './stores.service';
 import { catalogoDePermisos, StoreRolesService } from './store-roles.service';
+import { StoreManagementService } from './store-management.service';
 
 @ApiTags('stores')
 @ApiBearerAuth()
 @UseGuards(JwtAuthGuard)
 @Controller('stores')
 export class StoresController {
-    constructor(private readonly stores: StoresService, private readonly roles: StoreRolesService) { }
+    constructor(private readonly stores: StoresService, private readonly roles: StoreRolesService, private readonly gestion: StoreManagementService) { }
 
     @Post()
     @ApiOperation({ summary: 'Crea una tienda; quien la crea queda como dueño' })
@@ -42,6 +43,13 @@ export class StoresController {
     @ApiOperation({ summary: 'Renombra la tienda (solo el dueño)' })
     rename(@Param('storeId') storeId: string, @Body() dto: CreateStoreDto, @Req() req) {
         return this.stores.rename(req.user.id, storeId, dto.name);
+    }
+
+    @Get(':storeId/responsables')
+    @ApiOperation({ summary: 'Quiénes de la agencia están a cargo de la tienda (lo ve cualquiera con acceso a ella)' })
+    async responsables(@Param('storeId') storeId: string, @Req() req) {
+        await this.stores.requireAccess(req.user.id, storeId);
+        return this.gestion.responsablesDeTienda(storeId);
     }
 
     @Get(':storeId/members')

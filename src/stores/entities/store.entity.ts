@@ -19,6 +19,10 @@ export class Store {
     @Index()
     owner: User;
 
+    /** La agencia gestiona esta tienda. Solo un superadmin lo cambia; false = solo sincronización. */
+    @Column({ default: false })
+    managed: boolean;
+
     // ── Plan comercial: cada tienda es un cliente de la agencia ──
     /** Cómo se le cobra: cuota fija, comisión sobre sus ventas, ambos o nada definido. */
     @Column({ type: 'varchar', length: 20, default: 'ninguno' })

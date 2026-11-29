@@ -8,7 +8,8 @@ acordó en cada reunión y qué pidió el cliente.
 Mockup: https://claude.ai/artifact/YLFyWfCchEGCW9sEovGtRD (Portafolio por cuenta y tienda, Objetivos, Proyecto, Reunión, Vista del
 cliente, Solicitudes con chat, formulario y tareas de la IA, y Reservar reunión). Los datos son de ejemplo.
 
-> **Estado:** solo diseño. No hay código. Nada de esto se aplica sin aprobación (ver las decisiones abiertas al final).
+> **Estado:** fase 0 en el servidor (tiendas gestionadas, responsables y su acceso; sin pantallas todavía). El resto es diseño y
+> nada de ello se aplica sin aprobación (ver las decisiones abiertas al final).
 
 ## 1. Cuenta, tienda y «gestionada»
 
@@ -94,7 +95,7 @@ asignado a una tienda.
 
 ### 2.3 Permisos nuevos del catálogo de tienda
 
-Van en `src/stores/permissions.ts`, en un grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. Los cuatro
+Entran en la **fase 1**, junto con las pantallas que los usan. Van en `src/stores/permissions.ts`, en un grupo «Gestión», y se pueden marcar al crear un **rol personalizado**. Los cuatro
 valen también en las tiendas de solo sincronización, sobre lo que ahí existe (sección 1b).
 
 | Permiso | Qué permite | Lector | Editor | Dueño |
@@ -165,6 +166,20 @@ Para no discutir cada vez qué significa un número:
 4. **Revisión del cliente** (exige `estrategia.aprobar`, sección 2.4): aprobar mueve la tarea a `listo`. Pedir cambios la devuelve a `en_curso` y **exige un comentario**.
 5. Un proyecto aporta a **un** resultado clave principal; opcionalmente a más.
 
+## 4b. Quién asume cada pendiente
+
+| Caso | Se asigna a |
+|---|---|
+| Pendiente operativo de una tienda con responsables | El responsable principal |
+| En la llamada se dijo otra cosa («gerencia sube las facturas», un nombre concreto) | Quien se dijo |
+| Tienda sin ningún responsable | **Synkro** (cola del equipo) |
+| Le toca al cliente | El cliente |
+
+Si no queda claro de quién es, va según la tabla y marcado «por confirmar».
+
+**Cada pendiente dice además quién lo puede ejecutar:** la IA o una persona. Es «IA» solo si coincide con una acción del catálogo
+de la sección 5b y están todos los datos; si falta alguno, queda para una persona con lo que falta anotado.
+
 ## 5. Solicitudes: un esquema, dos pantallas
 
 Parte de lo que hoy hace «Enviar solicitud» en `synkroai.com/laihome/` (tipo de solicitud + descripción + archivo).
@@ -184,17 +199,19 @@ Parte de lo que hoy hace «Enviar solicitud» en `synkroai.com/laihome/` (tipo d
 
 Tareas que la IA puede hacer sola, siempre con vista previa y, si llegan a un canal, con aprobación.
 
-| Tarea | Qué cambia | Relación con el MCP (`docs/mcp.md`) |
+| Acción | Qué cambia | ¿La IA ya puede? (MCP, `docs/mcp.md`) |
 |---|---|---|
-| Actualizar datos de productos | Nombre, descripción, categoría, atributos | Hoy `editar_producto` solo toca productos que no están en ningún canal |
-| Completar contenido | Solo los campos vacíos | Hoy `generar_contenido_ia`, con el mismo límite |
-| Precios con descuento | Precio y promoción | Fase 3 del MCP (pendiente): el cambio queda por aprobar |
-| Prender o apagar productos | Estado en el canal | Fase 4 del MCP (pendiente): vista previa y confirmación |
-| Crear productos | Producto nuevo | Hoy `crear_producto` y `crear_producto_con_variantes`; no publica |
+| Precio y stock | Precio y existencias | **Sí** (`cambiar_precio_y_stock`); lo publicado queda por aprobar |
+| Crear productos | Producto nuevo, simple o con variantes | **Sí**; no publica |
+| Editar datos de productos | Nombre, descripción, categoría | **Sí, solo** en productos que no están en ningún canal |
+| Completar contenido | Los campos vacíos | **Sí**, con el mismo límite |
+| Precios con descuento | Promoción | No todavía |
+| Publicar, pausar, prender o apagar | Estado en el canal | No todavía (fase 4 del MCP) |
+| Contenido para redes, banners, facturas y gestiones fuera de la plataforma | — | No: las hace una persona |
 
 **Una sola capa de acciones.** El chat de Solicitudes, la pestaña «Tareas de la IA» y el MCP llaman a lo mismo. Cada acción declara
-sus campos, su permiso, sus límites y si necesita aprobación. El MCP ya existe (fases 1, 1b y 2 hechas), así que no se construye de
-nuevo: se le suman las fases 3 y 4.
+sus campos, su permiso, sus límites y si necesita aprobación. El MCP ya existe (fases 1 a 3 hechas), así que no se construye de
+nuevo: se le suman los descuentos y la fase 4.
 
 Reglas de toda acción que cambie algo:
 
@@ -259,8 +276,7 @@ La IA **no depende de quién habló**: entiende la llamada completa, porque vari
 | Algo que el cliente encarga a Synkro | Pendiente del equipo |
 | Algo que le toca al cliente (enviar fotos, confirmar stock) | Pendiente del cliente |
 
-- Se asigna por la actividad y el proyecto, o por el nombre si alguien lo dice. Si no queda claro, va al responsable principal como
-  «por confirmar».
+- **Quién asume cada pendiente del equipo** (sección 4b): por defecto, el responsable principal.
 - La IA no inventa plazos ni acuerdos: lo que no se dijo queda vacío.
 - Cada pendiente guarda el fragmento de la transcripción del que salió, para comprobarlo.
 
@@ -287,6 +303,20 @@ Consecuencias:
 - Antes de usarlo en la plataforma: publicar la app de Google (pide página y política de privacidad; en modo prueba el acceso
   caduca a los 7 días) y crear un cliente de tipo «Aplicación web».
 
+## 7b. API de la fase 0 (hecha)
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /admin/gestion/tiendas` | Super admin | Todas las tiendas, con cuenta, `managed` y responsables |
+| `PATCH /admin/gestion/tiendas/:storeId` | Super admin | Pasa a gestión o a solo sincronización |
+| `POST /admin/gestion/tiendas/:storeId/responsables` | Super admin | Asigna, cambia el área o hace principal |
+| `DELETE /admin/gestion/tiendas/:storeId/responsables/:userId` | Super admin | Quita; si era el principal, pasa al más antiguo |
+| `POST /admin/gestion/cuentas/:ownerId/responsables` | Super admin | A todas las tiendas gestionadas de la cuenta |
+| `GET /stores/:storeId/responsables` | Cualquiera con acceso | Quiénes están a cargo, sin correos |
+
+`GET /stores` incluye las tiendas a cargo, con `managed` y `responsable`. Ninguna tienda quedó marcada como gestionada al migrar.
+Cualquier cuenta activa y aprobada puede ser asignada: conviene asignar solo a personas del equipo.
+
 ## 8. API de la fase 1 (borrador)
 
 Todas bajo la tienda activa y protegidas por `StoreAccessGuard`. «Agencia» = super admin o responsable asignado a la tienda; el
@@ -309,10 +339,10 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 
 | Fase | Contenido | Depende de |
 |---|---|---|
-| 0 | `Store.managed`, `StoreAssignment` (varios responsables, uno principal), acceso del responsable, permisos nuevos | — |
-| 1 | Portafolio, Objetivos, Proyecto (tablero) y Tareas, con las reglas de la sección 4 | Fase 0 |
+| 0 | **Hecha (servidor):** `Store.managed`, `StoreAssignment` (varios responsables, uno principal), acceso del responsable y registro de cambios | — |
+| 1 | Portafolio, Objetivos, Proyecto (tablero) y Tareas, con las reglas de las secciones 4 y 4b, y los permisos nuevos | Fase 0 |
 | 2 | Solicitudes: tipos, formulario, chat con IA, aprobación y correos | Fase 1 |
-| 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye las fases 3 y 4 del MCP) | Fase 2 |
+| 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye los descuentos y la fase 4 del MCP) | Fase 2 |
 | 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
 | 4 | Google: transcripción → resumen con IA y pendientes automáticos | Fase 3 |
 | 5 | Espacio estilo Basecamp (mensajes, documentos, agenda, check-ins) | Fase 1 |

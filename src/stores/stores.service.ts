@@ -11,8 +11,9 @@ import { Store } from './entities/store.entity';
 import { StoreInvitation } from './entities/store-invitation.entity';
 import { STORE_ROLE_RANK, StoreMember, StoreRole } from './entities/store-member.entity';
 import { eliminarTienda, ResumenDeBorrado } from './store-removal';
-import { NOMBRE_DE_ROL_DE_FABRICA, Permiso, permisosDeRol, permisosEfectivos } from './permissions';
+import { NOMBRE_DE_ROL_DE_FABRICA, NOMBRE_DEL_RESPONSABLE, Permiso, PERMISOS, PERMISOS_DEL_RESPONSABLE, permisosDeRol, permisosEfectivos } from './permissions';
 import { StoreCustomRole } from './entities/store-custom-role.entity';
+import { StoreAssignment } from './entities/store-assignment.entity';
 
 /** Las invitaciones caducan: un enlace olvidado en un correo no debe valer para siempre. */
 const INVITATION_DAYS = 7;
@@ -50,6 +51,8 @@ export class StoresService {
         private readonly mail: MailService,
         @InjectRepository(StoreCustomRole) private readonly customRoles: Repository<StoreCustomRole>,
         @Optional() private readonly limpiezaDeFotos?: LimpiezaDeFotos,
+        // Sin este repositorio nadie entra como responsable: ante la duda, sin acceso.
+        @Optional() @InjectRepository(StoreAssignment) private readonly asignaciones?: Repository<StoreAssignment>,
     ) { }
 
     // ── Acceso ───────────────────────────────────────────────────
@@ -59,7 +62,8 @@ export class StoresService {
      * lanza «No tienes acceso». Es la ÚNICA puerta: todo lo que dependa de una
      * tienda debe pasar por aquí.
      *
-     * El administrador de la agencia entra a cualquier tienda como dueño.
+     * El administrador de la agencia entra a cualquier tienda como dueño. El responsable de la agencia entra a las tiendas
+     * gestionadas que tiene a cargo con sus propios permisos, sin ser miembro ni dueño.
      */
     async requireAccess(userId: string, storeId: string, minimum: StoreRole = 'viewer'): Promise<StoreAccess> {
         if (!/^[0-9a-f-]{36}$/i.test(storeId ?? '')) throw new ForbiddenException(NO_STORE_ACCESS);
@@ -78,12 +82,22 @@ export class StoresService {
             customRole = member?.customRole ?? null;
         }
 
+        const aCargo = user.role !== UserRole.ADMIN && role !== 'owner' && !!(await this.asignaciones?.exist({
+            where: { store: { id: storeId, managed: true }, user: { id: userId } },
+        }));
+        // Quien está a cargo sin ser miembro queda con el rol de fábrica de menos poder: sus permisos van aparte.
+        const esMiembro = !!role;
+        if (aCargo && !role) role = 'viewer';
+
         // Misma respuesta si la tienda no existe o si no es suya: no se revela cuál.
         if (!role) throw new ForbiddenException(NO_STORE_ACCESS);
         if (STORE_ROLE_RANK[role] < STORE_ROLE_RANK[minimum]) {
             throw new ForbiddenException(SIN_PERMISO);
         }
-        return { storeId, role, permissions: permisosEfectivos(role, customRole), roleName: customRole?.name ?? NOMBRE_DE_ROL_DE_FABRICA[role], customRoleId: customRole?.id ?? null };
+        const propios = esMiembro ? permisosEfectivos(role, customRole) : [];
+        const permissions = aCargo ? PERMISOS.filter((p) => propios.includes(p) || PERMISOS_DEL_RESPONSABLE.includes(p)) : propios;
+        const roleName = aCargo && !esMiembro ? NOMBRE_DEL_RESPONSABLE : customRole?.name ?? NOMBRE_DE_ROL_DE_FABRICA[role];
+        return { storeId, role, permissions, roleName, customRoleId: customRole?.id ?? null };
     }
 
     /** Como `requireAccess`, pero exige además un permiso concreto. */
@@ -213,7 +227,17 @@ export class StoresService {
             relations: { store: true },
             order: { createdAt: 'ASC' },
         });
-        return any?.store.id ?? null;
+        if (any) return any.store.id;
+        return (await this.tiendasACargo(userId))[0]?.store.id ?? null;
+    }
+
+    /** Las tiendas gestionadas que esta persona tiene a cargo. */
+    private async tiendasACargo(userId: string): Promise<StoreAssignment[]> {
+        return (await this.asignaciones?.find({
+            where: { user: { id: userId }, store: { managed: true } },
+            relations: { store: true },
+            order: { createdAt: 'ASC' },
+        })) ?? [];
     }
 
     /** Las tiendas a las que el usuario tiene acceso (el desplegable del selector). */
@@ -224,17 +248,40 @@ export class StoresService {
             relations: { store: true, customRole: true },
             order: { createdAt: 'ASC' },
         });
-        return {
-            stores: rows.map(m => ({
+        const aCargo = await this.tiendasACargo(userId);
+        const idsACargo = new Set(aCargo.map(a => a.store.id));
+        const propias = rows.map(m => {
+            const suyos = permisosEfectivos(m.role, m.customRole);
+            const responsable = idsACargo.has(m.store.id);
+            return {
                 id: m.store.id,
                 name: m.store.name,
                 role: m.role,
                 /** Lo que puede hacer en esa tienda: la app muestra u oculta botones con esto. */
-                permissions: permisosEfectivos(m.role, m.customRole),
+                permissions: responsable && m.role !== 'owner' ? PERMISOS.filter(p => suyos.includes(p) || PERMISOS_DEL_RESPONSABLE.includes(p)) : suyos,
                 roleName: m.customRole?.name ?? NOMBRE_DE_ROL_DE_FABRICA[m.role],
                 customRoleId: m.customRole?.id ?? null,
                 publicEnabled: m.store.publicEnabled,
-            })),
+                managed: !!m.store.managed,
+                responsable,
+            };
+        });
+        const miembroDe = new Set(propias.map(t => t.id));
+        // Un superadmin entra como dueño a cualquier tienda: la lista tiene que decir lo mismo que la puerta.
+        const esAdmin = aCargo.length > 0 && (await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } }))?.role === UserRole.ADMIN;
+        const asignadas = aCargo.filter(a => !miembroDe.has(a.store.id)).map(a => ({
+            id: a.store.id,
+            name: a.store.name,
+            role: (esAdmin ? 'owner' : 'viewer') as StoreRole,
+            permissions: esAdmin ? [...PERMISOS] : [...PERMISOS_DEL_RESPONSABLE],
+            roleName: esAdmin ? NOMBRE_DE_ROL_DE_FABRICA.owner : NOMBRE_DEL_RESPONSABLE,
+            customRoleId: null,
+            publicEnabled: false,
+            managed: true,
+            responsable: true,
+        }));
+        return {
+            stores: [...propias, ...asignadas],
             canCreateStores: await this.canCreateStores(userId),
         };
     }

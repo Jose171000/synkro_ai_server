@@ -95,6 +95,13 @@ export const PERMISOS_DE_FABRICA: Record<StoreRole, readonly Permiso[]> = {
 
 export const permisosDeRol = (rol: StoreRole): Permiso[] => [...PERMISOS_DE_FABRICA[rol]];
 
+/**
+ * Lo que puede el responsable de la agencia en las tiendas gestionadas que tiene a cargo: lo de un Editor y además aprobar
+ * cambios. No administra el equipo ni ve el plan (eso se comprueba por rol de dueño). Ver docs/modulo-gestion-estrategia.md.
+ */
+export const PERMISOS_DEL_RESPONSABLE: readonly Permiso[] = cerrarDependencias([...EDITOR, 'cambios.aprobar']);
+export const NOMBRE_DEL_RESPONSABLE = 'Responsable Synkro';
+
 export const NOMBRE_DE_ROL_DE_FABRICA: Record<StoreRole, string> = { viewer: 'Lector', editor: 'Editor', owner: 'Dueño' };
 
 /**
