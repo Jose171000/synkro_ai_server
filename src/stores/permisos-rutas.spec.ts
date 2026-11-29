@@ -7,10 +7,11 @@ import { DashboardController } from '../dashboard/dashboard.controller';
 import { ExportController } from '../export/export.controller';
 import { ReportsController } from '../reports/reports.controller';
 import { EstrategiaController } from '../estrategia/estrategia.controller';
+import { PlanController } from '../estrategia/plan.controller';
 import { STORE_PERMISSION_KEY, STORE_ROLE_KEY, StoreAccessGuard } from './store-access.guard';
 import { esPermiso } from './permissions';
 
-const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController];
+const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController];
 const VERBOS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
 /** Cada ruta de la aplicación que depende de una tienda, con el guard de tienda y su permiso, según Nest. */
@@ -42,6 +43,11 @@ function rutasDeTienda() {
  */
 const TABLA: Record<string, string> = {
     'Estrategia GET /estrategia/tareas': 'estrategia.ver',
+    'Plan GET /estrategia/plan': 'estrategia.ver',
+    'Plan PUT /estrategia/plan/objetivo': 'estrategia.ver',
+    'Plan POST /estrategia/plan/proyectos': 'estrategia.ver',
+    'Plan PATCH /estrategia/plan/proyectos/:id': 'estrategia.ver',
+    'Plan DELETE /estrategia/plan/proyectos/:id': 'estrategia.ver',
     // Escribir exige además ser de la agencia (estrategia.spec.ts): no es un permiso que el cliente pueda tener.
     'Estrategia POST /estrategia/tareas': 'estrategia.ver',
     'Estrategia PATCH /estrategia/tareas/:id': 'estrategia.ver',

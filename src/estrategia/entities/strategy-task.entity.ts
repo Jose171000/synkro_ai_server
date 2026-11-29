@@ -1,6 +1,7 @@
 import { Column, CreateDateColumn, Entity, ManyToOne, PrimaryGeneratedColumn, UpdateDateColumn } from 'typeorm';
 import { Store } from '../../stores/entities/store.entity';
 import { User } from '../../users/entities/user.entity';
+import { StrategyProject } from './strategy-project.entity';
 
 export const ESTADOS_DE_TAREA = ['por_hacer', 'en_curso', 'revision_cliente', 'listo'] as const;
 export type EstadoDeTarea = typeof ESTADOS_DE_TAREA[number];
@@ -19,6 +20,9 @@ export class StrategyTask {
 
     @ManyToOne(() => Store, { onDelete: 'CASCADE', nullable: false })
     store: Store;
+
+    @ManyToOne(() => StrategyProject, { onDelete: 'SET NULL', nullable: true })
+    project: StrategyProject | null;
 
     @Column({ type: 'varchar', length: 160 })
     title: string;

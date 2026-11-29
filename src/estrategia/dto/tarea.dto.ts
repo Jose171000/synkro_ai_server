@@ -37,6 +37,11 @@ export class CrearTareaDto {
     @IsUUID()
     assigneeId?: string | null;
 
+    @ApiPropertyOptional({ description: 'Proyecto de la tienda al que pertenece', nullable: true })
+    @ValidateIf((_, v) => v !== undefined && v !== null)
+    @IsUUID()
+    projectId?: string | null;
+
     @ApiPropertyOptional({ enum: EJECUTORES })
     @IsOptional()
     @IsIn(EJECUTORES as unknown as string[])

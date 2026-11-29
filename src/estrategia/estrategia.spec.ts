@@ -47,7 +47,7 @@ function construir() {
         findOne: jest.fn(async ({ where }: any) => (where.user.id === 'dueno' ? { role: 'owner' } : null)),
     };
     const users = { findOne: jest.fn(async ({ where }: any) => usuarios[where.id] ?? null) };
-    const service = new EstrategiaService(tareas as any, stores as any, asignaciones as any, miembros as any, users as any);
+    const service = new EstrategiaService(tareas as any, stores as any, asignaciones as any, miembros as any, users as any, { findOne: jest.fn(async () => null) } as any);
     return { service, filas, tareas, stores };
 }
 

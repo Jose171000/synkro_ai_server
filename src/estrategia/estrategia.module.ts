@@ -8,10 +8,14 @@ import { User } from '../users/entities/user.entity';
 import { StrategyTask } from './entities/strategy-task.entity';
 import { EstrategiaController, PortafolioController } from './estrategia.controller';
 import { EstrategiaService } from './estrategia.service';
+import { StrategyObjective } from './entities/strategy-objective.entity';
+import { StrategyProject } from './entities/strategy-project.entity';
+import { PlanController } from './plan.controller';
+import { PlanService } from './plan.service';
 
 @Module({
-    imports: [StoresModule, TypeOrmModule.forFeature([StrategyTask, Store, StoreAssignment, StoreMember, User])],
-    controllers: [EstrategiaController, PortafolioController],
-    providers: [EstrategiaService],
+    imports: [StoresModule, TypeOrmModule.forFeature([StrategyTask, StrategyObjective, StrategyProject, Store, StoreAssignment, StoreMember, User])],
+    controllers: [EstrategiaController, PortafolioController, PlanController],
+    providers: [EstrategiaService, PlanService],
 })
 export class EstrategiaModule { }

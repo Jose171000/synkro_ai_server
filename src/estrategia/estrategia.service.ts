@@ -8,6 +8,7 @@ import { NOMBRE_DE_ROL_DE_FABRICA, permisosEfectivos } from '../stores/permissio
 import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
 import { ActualizarTareaDto, CrearTareaDto } from './dto/tarea.dto';
+import { StrategyProject } from './entities/strategy-project.entity';
 import { ESTADOS_DE_TAREA, StrategyTask } from './entities/strategy-task.entity';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -47,6 +48,7 @@ export class EstrategiaService {
         @InjectRepository(StoreAssignment) private readonly asignaciones: Repository<StoreAssignment>,
         @InjectRepository(StoreMember) private readonly miembros: Repository<StoreMember>,
         @InjectRepository(User) private readonly users: Repository<User>,
+        @InjectRepository(StrategyProject) private readonly proyectos: Repository<StrategyProject>,
     ) { }
 
     private async esSuperadmin(userId: string): Promise<boolean> {
@@ -58,12 +60,12 @@ export class EstrategiaService {
         return this.asignaciones.exist({ where: { store: { id: storeId, managed: true }, user: { id: userId } } });
     }
 
-    private async exigirGestionada(storeId: string): Promise<void> {
+    async exigirGestionada(storeId: string): Promise<void> {
         const store = await this.stores.findOne({ where: { id: storeId }, select: { id: true, managed: true } });
         if (!store?.managed) throw new ForbiddenException(SIN_GESTION);
     }
 
-    private async exigirAgencia(userId: string, storeId: string): Promise<void> {
+    async exigirAgencia(userId: string, storeId: string): Promise<void> {
         await this.exigirGestionada(storeId);
         if (!(await this.esAgencia(userId, storeId))) throw new ForbiddenException(SOLO_AGENCIA);
     }
@@ -79,6 +81,7 @@ export class EstrategiaService {
             assigneeName: nombreDe(t.assignee),
             executor: t.executor,
             origin: t.origin,
+            projectId: t.project?.id ?? null,
             dueDate: t.dueDate,
             vencida: estaVencida(t),
             needsConfirmation: t.needsConfirmation,
@@ -90,7 +93,7 @@ export class EstrategiaService {
     }
 
     private async tarea(storeId: string, id: string): Promise<StrategyTask> {
-        const t = UUID.test(id ?? '') ? await this.tareas.findOne({ where: { id, store: { id: storeId } }, relations: { assignee: true } }) : null;
+        const t = UUID.test(id ?? '') ? await this.tareas.findOne({ where: { id, store: { id: storeId } }, relations: { assignee: true, project: true } }) : null;
         if (!t) throw new NotFoundException('Pendiente no encontrado.');
         return t;
     }
@@ -101,7 +104,7 @@ export class EstrategiaService {
         const agencia = await this.esAgencia(userId, storeId);
         const filas = await this.tareas.find({
             where: { store: { id: storeId }, ...(agencia ? {} : { visibleToClient: true }) },
-            relations: { assignee: true },
+            relations: { assignee: true, project: true },
             order: { createdAt: 'DESC' },
         });
         return {
@@ -151,6 +154,19 @@ export class EstrategiaService {
         return { id: assigneeId } as User;
     }
 
+    /** El proyecto tiene que ser de esta misma tienda. */
+    private async proyectoDe(storeId: string, projectId: string | null | undefined): Promise<StrategyProject | null> {
+        if (!projectId) return null;
+        const p = await this.proyectos.findOne({ where: { id: projectId, store: { id: storeId } } });
+        if (!p) throw new BadRequestException('Ese proyecto no es de esta tienda.');
+        return p;
+    }
+
+    /** Quién puede llevar un proyecto: alguien de la agencia a cargo de la tienda (o quien lo está creando). */
+    responsableDeProyecto(userId: string, storeId: string, ownerId: string | null): Promise<User | null> {
+        return this.resolverAsignado(userId, storeId, 'synkro', ownerId);
+    }
+
     private limpio(texto: string | undefined): string | null {
         return (texto ?? '').trim() || null;
     }
@@ -170,6 +186,7 @@ export class EstrategiaService {
             side,
             assignee: await this.resolverAsignado(userId, storeId, side, dto.assigneeId),
             executor: dto.executor ?? 'persona',
+            project: await this.proyectoDe(storeId, dto.projectId),
             origin: 'manual',
             dueDate: dto.dueDate ?? null,
             // Lo que espera al cliente tiene que verlo.
@@ -195,6 +212,7 @@ export class EstrategiaService {
         // Al cambiar de lado, quien la tenía ya no vale: se vuelve a resolver.
         if (dto.assigneeId !== undefined || cambiaDeLado) t.assignee = await this.resolverAsignado(userId, storeId, t.side, dto.assigneeId);
         if (dto.executor !== undefined) t.executor = dto.executor;
+        if (dto.projectId !== undefined) t.project = await this.proyectoDe(storeId, dto.projectId);
         if (dto.dueDate !== undefined) t.dueDate = dto.dueDate;
         if (dto.visibleToClient !== undefined) t.visibleToClient = dto.visibleToClient;
         if (dto.needsConfirmation !== undefined) t.needsConfirmation = dto.needsConfirmation;
