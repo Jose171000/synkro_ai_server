@@ -44,8 +44,8 @@ reunión» siempre a un clic, y el avance de cada resultado clave en el resumen.
 |---|:-:|:-:|
 | Objetivos, resultados y proyectos | Sí | No |
 | Reuniones de seguimiento y acuerdos convertidos en tareas | Sí | No |
-| Resumen y puntos clave de sus reuniones (IA) | Sí | Sí, en asesoría y evaluación |
-| Transcripción completa | No (interna) | Sí, en asesoría y evaluación |
+| Resumen y puntos clave de sus reuniones (IA) | Sí | Sí |
+| Transcripción completa | Sí | Sí |
 | Responsables asignados | Sí | No |
 | Solicitudes | Todos los tipos | Ayuda con la app, capacitación, asesoría y cambiar de plan |
 | Tareas de la IA sobre sus productos | Sí | Sí |
@@ -53,8 +53,8 @@ reunión» siempre a un clic, y el avance de cada resultado clave en el resumen.
 
 - La portada explica qué suma la gestión e invita a reservar o a pedir el cambio de plan.
 - Sus solicitudes y reservas **no tienen responsable**: llegan al super admin y al buzón común. No crean tareas de proyecto.
-- En **asesorías** y reuniones de **evaluación** (para pasar a gestión) el cliente ve primero el **resumen y los puntos clave**,
-  hechos con IA, y debajo, plegada, la transcripción. No generan tareas de proyecto.
+- En **todas** sus reuniones (capacitación, asesoría o evaluación) el cliente ve primero el **resumen y los puntos clave**, hechos
+  con IA, y debajo, plegada, la transcripción. No generan tareas de proyecto.
 - El cliente ve todo lo dicho en la reunión: quien atiende debe saberlo antes de empezar.
 - «Quiero pasar a gestión» se marca en el Portafolio. Pedirlo no cambia nada: solo el super admin pasa la tienda a gestión.
 - Si una tienda deja de estar gestionada, su historial se oculta mientras esté en solo sincronización.
@@ -223,24 +223,41 @@ Reglas de toda acción que cambie algo:
 3. El cliente o el equipo elige un horario; se crea el evento con enlace de Meet y se invita al cliente.
 4. Se guarda un `Meeting` ligado a la tienda y al proyecto.
 
-### 7.2 Transcripción y notas → pendientes
+### 7.2 De la reunión agendada a la transcripción
 
-En tiendas gestionadas, y en las asesorías y evaluaciones de solo sincronización (que no crean tareas, sección 1b). El resumen y
-los puntos clave los hace la IA a partir de la transcripción, con las notas de Gemini como apoyo, y son lo primero que se muestra.
+**Todas** las reuniones llevan resumen y transcripción, y el cliente ve ambos: primero el resumen y los puntos importantes (hechos
+con IA a partir de la transcripción) y debajo, plegada, la transcripción. Lo dicho en la reunión lo ve el cliente.
 
-1. Al terminar la reunión, un proceso con reintentos busca la transcripción de Meet y el documento de notas de Gemini.
-2. Se guardan en el `Meeting`. En tiendas gestionadas la transcripción completa es **interna** y el cliente ve el resumen y los acuerdos.
-3. El motor de IA extrae los acuerdos y crea `ActionItem` → `Task`, asignando por el nombre mencionado, el tipo de actividad y
-   el proyecto. Lo que no se pueda asignar con seguridad va al responsable principal de la tienda con la etiqueta «por confirmar».
+**Organizador:** una cuenta de la agencia (por ejemplo `reuniones@`) crea todas las reuniones e invita al responsable y al cliente.
+Así hay una sola conexión y todas las transcripciones quedan en un solo Drive.
+
+1. **Al reservar:** Synkro crea el evento con `events.insert` (con `conferenceDataVersion=1`) y Google devuelve el enlace de Meet. Se
+   guarda en `Meeting` el id del evento y el **código de la reunión** (`abc-defg-hij`).
+2. **Se activa la transcripción** de esa sala con la API de Meet (`spaces.get` por código y luego `artifactConfig`), permiso
+   `meetings.space.settings`. Nadie tiene que acordarse de encenderla.
+3. **Al terminar:** un trabajo programado (BullMQ) consulta desde la hora de fin, con reintentos, el registro de conferencia de ese
+   código (`conferenceRecords.list`) y sus transcripciones hasta que el estado sea `FILE_GENERATED`. Más adelante se puede cambiar
+   la consulta por el aviso de Google (Workspace Events, `transcript.v2.fileGenerated`, vía Pub/Sub, que hay que renovar cada 7 días).
+4. **Se trae el texto:** `transcripts.entries.list` (de 100 en 100) y los nombres de los participantes, y se guarda en nuestra base.
+   Google borra estas entradas **30 días** después de la reunión; el documento de Google queda en el Drive del organizador.
+5. **IA:** hace el resumen y los puntos importantes. En tiendas gestionadas además propone `ActionItem` → `Task`, asignando por el
+   nombre mencionado, el tipo de actividad y el proyecto; lo dudoso va al responsable principal como «por confirmar».
+6. **Se avisa** que el resumen está listo.
+
+Casos a cubrir: sin transcripción (no se activó o nadie entró) → estado «sin transcripción», aviso al equipo y opción de pegarla a
+mano; varias conexiones a la misma sala → se juntan en orden; reunión reprogramada o cancelada → se actualiza el mismo `Meeting`;
+reuniones creadas a mano en Google Calendar → no se traen (solo las agendadas desde Synkro).
 
 ### 7.3 Condiciones que hay que verificar **antes** de construir
 
 - ~~Que el plan de Google Workspace incluya transcripciones y notas de Gemini en Meet, y que estén activadas en la organización.~~
   **Confirmado por el dueño**: el Workspace las tiene activas.
-- Que la app de Google Cloud sea **interna** a la organización; si no, los permisos de Calendar, Meet y Drive exigen verificación
-  de Google, que es lenta.
-- Las notas y la transcripción tardan en estar disponibles tras la reunión; el proceso debe reintentar.
-- Primera prueba pequeña: conectar la cuenta y leer la transcripción de **una** reunión real, antes de diseñar el resto.
+- Que la app de Google Cloud sea **interna** a la organización. Los permisos para leer reuniones son «sensibles» para Google y, en
+  una app externa, exigen verificación. Leer el texto por la API de Meet evita los permisos de Drive, que son «restringidos».
+- Sin documentar en lo revisado, se confirma con la prueba: que la transcripción arranque sola cuando la cuenta organizadora **no**
+  entra a la reunión, y cuánto tarda en estar lista.
+- **Primera prueba, antes de construir el resto:** crear una reunión desde un script, hacerla con dos personas y traer su
+  transcripción.
 
 ## 8. API de la fase 1 (borrador)
 
@@ -269,7 +286,7 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 | 2 | Solicitudes: tipos, formulario, chat con IA, aprobación y correos | Fase 1 |
 | 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye las fases 3 y 4 del MCP) | Fase 2 |
 | 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
-| 4 | Google: transcripción y notas → pendientes automáticos | Fase 3 |
+| 4 | Google: transcripción → resumen con IA y pendientes automáticos | Fase 3 |
 | 5 | Espacio estilo Basecamp (mensajes, documentos, agenda, check-ins) | Fase 1 |
 
 Solicitudes va antes que Google porque entrega valor sin depender de permisos externos.
@@ -294,4 +311,5 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 5. ¿Qué tipos de solicitud, además de los cinco iniciales, necesitan campos obligatorios propios?
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
-7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes? ¿Las capacitaciones también llevan resumen y transcripción?
+7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
+8. ¿Con qué cuenta de Google se organizan las reuniones (sección 7.2)?
