@@ -86,7 +86,7 @@ asignado a una tienda.
 
 | Quién | Ver avance | Enviar solicitudes y reservar | Aprobar entregas y cambios | Gestionar objetivos, proyectos y tareas |
 |---|:-:|:-:|:-:|:-:|
-| Super admin | Sí | Sí | Sí | Sí, en todas |
+| Super admin | Sí | Sí | Cambios a canales; entregas solo si está a cargo | Sí, en todas |
 | Responsable | Sí | Sí | Sí | Sí, en sus tiendas |
 | Dueño | Sí | Sí | Sí | No |
 | Editor | Sí | Sí | No | No |
@@ -125,6 +125,8 @@ asignado a esa tienda.
 - Se reutiliza `StoreAccessGuard`: la tienda activa llega en `X-Store-Id` y se comprueba contra la base en cada petición.
 - El equipo de la agencia **no** entra como `StoreMember` del cliente: se asigna aparte, para que el cliente no lo pueda editar ni
   quitar. El cliente sí ve quiénes son sus responsables.
+- **Las entregas las aprueban el cliente o el responsable de la tienda** (decidido el 2026-11-29). Un superadmin que no es
+  miembro ni responsable no aprueba. Queda registrado quién fue.
 - El guard tiene que reconocer al responsable. Propuesta: en sus tiendas asignadas puede lo mismo que un Editor y además aprobar
   cambios; **no** administra el equipo, el plan ni los cobros.
 - **Un «Admin» del cliente** (alguien que administre el equipo sin ser Dueño) no existe. Hoy se puede crear un rol personalizado

@@ -1,7 +1,7 @@
 import 'reflect-metadata';
 import { BadRequestException, ForbiddenException, NotFoundException } from '@nestjs/common';
 import { UserRole } from '../users/user-role';
-import { EstrategiaService, hoyEnLima, resumenDeTareas, SIN_GESTION, SOLO_AGENCIA } from './estrategia.service';
+import { EstrategiaService, hoyEnLima, resumenDeTareas, SIN_GESTION, SOLO_AGENCIA, NO_APRUEBA } from './estrategia.service';
 
 /**
  * Lo que se protege: solo la agencia crea o cambia pendientes (el dueño de la tienda tampoco), el cliente no ve notas internas ni lo
@@ -41,7 +41,10 @@ function construir() {
         exist: jest.fn(async ({ where }: any) => where.user.id === 'marta' && where.store.id === TIENDA),
         find: jest.fn(async ({ where }: any) => (where.store?.id === TIENDA ? [{ user: usuarios.marta, principal: true }] : [])),
     };
-    const miembros = { find: jest.fn(async () => [{ user: usuarios.dueno }]) };
+    const miembros = {
+        find: jest.fn(async () => [{ user: usuarios.dueno }]),
+        findOne: jest.fn(async ({ where }: any) => (where.user.id === 'dueno' ? { role: 'owner' } : null)),
+    };
     const users = { findOne: jest.fn(async ({ where }: any) => usuarios[where.id] ?? null) };
     const service = new EstrategiaService(tareas as any, stores as any, asignaciones as any, miembros as any, users as any);
     return { service, filas, tareas, stores };
@@ -96,6 +99,24 @@ describe('qué ve el cliente', () => {
 });
 
 describe('revisión de una entrega', () => {
+    it('un superadmin que no es del cliente ni está a cargo no aprueba, tampoco moviéndola a «Listo»', async () => {
+        const { service, filas } = construir();
+        await expect(service.revisar('jefe', TIENDA, T1, true)).rejects.toThrow(NO_APRUEBA);
+        await expect(service.actualizar('jefe', TIENDA, T1, { status: 'listo' })).rejects.toThrow(NO_APRUEBA);
+        expect(filas[0].status).toBe('revision_cliente');
+        expect(await service.tablero('jefe', TIENDA)).toMatchObject({ revisa: false });
+        expect(await service.tablero('dueno', TIENDA)).toMatchObject({ revisa: true });
+    });
+
+    it('el responsable sí aprueba, con el botón o moviéndola, y queda registrado quién', async () => {
+        const conBoton = construir();
+        await expect(conBoton.service.revisar('marta', TIENDA, T1, true)).resolves.toMatchObject({ status: 'listo' });
+        expect(conBoton.filas[0].reviewedById).toBe('marta');
+        const movida = construir();
+        await movida.service.actualizar('marta', TIENDA, T1, { status: 'listo' });
+        expect(movida.filas[0]).toMatchObject({ status: 'listo', reviewedById: 'marta' });
+    });
+
     it('pedir cambios exige un comentario y la devuelve a en curso', async () => {
         const { service } = construir();
         await expect(service.revisar('dueno', TIENDA, T1, false, '  ')).rejects.toBeInstanceOf(BadRequestException);

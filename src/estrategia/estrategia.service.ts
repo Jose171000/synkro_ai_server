@@ -12,6 +12,7 @@ import { ESTADOS_DE_TAREA, StrategyTask } from './entities/strategy-task.entity'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 export const SIN_GESTION = 'Esta tienda no está en gestión.';
 export const SOLO_AGENCIA = 'Solo el equipo de Synkro puede crear o cambiar los pendientes.';
+export const NO_APRUEBA = 'Las entregas las aprueban el cliente o el responsable de la tienda.';
 
 const nombreDe = (u?: { name?: string; lastName?: string } | null) => (u ? `${u.name ?? ''} ${u.lastName ?? ''}`.trim() : null);
 
@@ -104,6 +105,7 @@ export class EstrategiaService {
         });
         return {
             agencia,
+            revisa: await this.puedeRevisar(userId, storeId),
             resumen: resumenDeTareas(filas),
             tareas: filas.map((t) => this.vista(t, agencia)),
             ...(agencia ? { personas: await this.personas(userId, storeId) } : {}),
@@ -185,6 +187,12 @@ export class EstrategiaService {
         if (dto.visibleToClient !== undefined) t.visibleToClient = dto.visibleToClient;
         if (dto.needsConfirmation !== undefined) t.needsConfirmation = dto.needsConfirmation;
         if (dto.status !== undefined && dto.status !== t.status) {
+            // Sacarla de revisión como «lista» es aprobarla: solo quien puede aprobar, y queda registrado.
+            if (t.status === 'revision_cliente' && dto.status === 'listo') {
+                if (!(await this.puedeRevisar(userId, storeId))) throw new ForbiddenException(NO_APRUEBA);
+                t.reviewedById = userId;
+                t.reviewedAt = new Date();
+            }
             t.status = dto.status;
             t.completedAt = dto.status === 'listo' ? new Date() : null;
         }
@@ -200,9 +208,19 @@ export class EstrategiaService {
         return { removed: true };
     }
 
-    /** La revisión del cliente. La ruta exige `estrategia.aprobar`. Aprobar la deja lista; pedir cambios la devuelve con un comentario. */
+    /**
+     * Quién da por buena una entrega: el cliente (miembro de la tienda) o el responsable asignado a ella. Un superadmin que no es
+     * ninguna de las dos cosas entra como dueño a todo, pero no aprueba. (La ruta exige además `estrategia.aprobar`.)
+     */
+    private async puedeRevisar(userId: string, storeId: string): Promise<boolean> {
+        if (await this.miembros.findOne({ where: { store: { id: storeId }, user: { id: userId } } })) return true;
+        return this.asignaciones.exist({ where: { store: { id: storeId, managed: true }, user: { id: userId } } });
+    }
+
+    /** La revisión de una entrega. La ruta exige `estrategia.aprobar`. Aprobar la deja lista; pedir cambios la devuelve con un comentario. */
     async revisar(userId: string, storeId: string, id: string, aprobar: boolean, comentario?: string) {
         await this.exigirGestionada(storeId);
+        if (!(await this.puedeRevisar(userId, storeId))) throw new ForbiddenException(NO_APRUEBA);
         const t = await this.tarea(storeId, id);
         const agencia = await this.esAgencia(userId, storeId);
         if (!t.visibleToClient && !agencia) throw new NotFoundException('Pendiente no encontrado.');
