@@ -353,6 +353,23 @@ Pendientes por tienda gestionada (`strategy_tasks`) y sección «Estrategia».
 - **Solo sincronización:** ve «Estrategia» con capacitación, asesoría, pasar a gestión y sus solicitudes; las atiende el super admin.
 - **Falta:** pedirlas conversando con la IA, adjuntar archivos (hoy se pega un enlace) y reservar horario en el calendario.
 
+## 7e. Fase 3: reservar reunión (hecha; falta probarla con la cuenta real)
+
+| Método y ruta | Quién | Qué hace |
+|---|---|---|
+| `GET /admin/google` · `POST /admin/google/conectar` · `DELETE /admin/google` | Super admin | Estado, conectar y desconectar la cuenta |
+| `GET /google/callback` | Público, con `state` de un solo uso | Vuelta de Google |
+| `GET /estrategia/reuniones` | `estrategia.ver` | Por venir y motivos |
+| `GET /estrategia/reuniones/horarios` · `POST` · `DELETE /:id` | `reuniones.reservar` (Editor y Dueño) | Huecos, reservar y cancelar |
+
+- Variables: `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET` (cliente «Aplicación web»); el permiso duradero se guarda cifrado.
+- Horario: `REUNION_DIAS`, `REUNION_DESDE`, `REUNION_HASTA`, `REUNION_MINUTOS` (por defecto lunes a viernes, 9:00 a 18:00, 30 min,
+  hora de Lima), con 2 horas de anticipación y hasta 14 días. Máximo 3 reuniones por venir por tienda.
+- **Un solo calendario:** dos tiendas no pueden tener reunión a la misma hora, aunque las atiendan responsables distintos.
+- Al reservar: evento con Meet, invitación al cliente (y al responsable principal), sala abierta y transcripción automática.
+- Pendiente de publicar la app de Google: mientras esté en modo prueba hay que reconectar cada 7 días.
+- **Falta (fase 4):** traer la transcripción, resumirla con IA y crear los pendientes.
+
 ## 8. API de la fase 1 (borrador original)
 
 Todas bajo la tienda activa y protegidas por `StoreAccessGuard`. «Agencia» = super admin o responsable asignado a la tienda; el
@@ -379,7 +396,7 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 | 1 | **Hecho:** portafolio, objetivo, proyectos, pendientes (tablero), revisión y permisos. **Falta:** resultados automáticos, aprobador y avisos | Fase 0 |
 | 2 | **Hecho:** solicitudes por formulario, solo sincronización y correos. **Falta:** chat con IA y adjuntos | Fase 1 |
 | 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye los descuentos y la fase 4 del MCP) | Fase 2 |
-| 3 | Google: conexión y reserva de reuniones | Verificar 7.3 |
+| 3 | **Hecho:** conexión con Google y reserva (falta probar con la cuenta real y publicar la app) | Verificar 7.3 |
 | 4 | Google: transcripción → resumen con IA y pendientes automáticos | Fase 3 |
 | 5 | Espacio estilo Basecamp (mensajes, documentos, agenda, check-ins) | Fase 1 |
 
