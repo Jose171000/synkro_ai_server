@@ -1,3 +1,4 @@
+import { recortarTexto } from '../falabella/falabella-fields';
 /**
  * Publicar productos nuevos en Ripley (Mirakl): validar lo que Ripley exige y armar el CSV de «Productos y ofertas» con las
  * columnas OFICIALES de la plantilla del portal (verificadas el 2026-11-10 con la plantilla de la categoría Loncheras).
@@ -23,6 +24,8 @@ export const COLUMNAS_DESPUES = [
 export const ESTADO_NUEVO = '11';
 
 export const MAX_NOMBRE = 125;
+/** Ripley rechaza la fila con «2004|The 'ShortDescription' attribute must have a maximum of 180 characters». */
+export const MAX_DESCRIPCION_CORTA = 180;
 export const MAX_IMAGENES = 10;
 export const MAX_SKU = 40;
 
@@ -88,6 +91,7 @@ export function validarProductoParaRipley(p: ProductoParaRipley, campos: CampoDe
     if (vacio(p.nombre)) errores.push('Falta el nombre para Ripley.');
     else if (String(p.nombre).length > MAX_NOMBRE) errores.push(`El nombre tiene ${String(p.nombre).length} caracteres: Ripley admite hasta ${MAX_NOMBRE}.`);
     if (vacio(p.descripcionCorta)) errores.push('Falta la descripción corta.');
+    else if (String(p.descripcionCorta).trim().length > MAX_DESCRIPCION_CORTA) avisos.push(`La descripción corta pasa de ${MAX_DESCRIPCION_CORTA} caracteres: se enviará acortada.`);
     if (vacio(p.descripcion)) errores.push('Falta la descripción completa.');
 
     if (vacio(p.marca)) errores.push('Falta la marca.');
@@ -129,7 +133,8 @@ export function filaDeRipley(p: ProductoParaRipley, columnasDeAtributos: string[
         categoria: texto(p.categoria?.id),
         sku_seller: texto(p.sku),
         nombre: texto(p.nombre).toLocaleUpperCase('es'),
-        ShortDescription: texto(p.descripcionCorta),
+        // Lo guardado antes con más largo se acorta al enviar, sin partir frases ni palabras.
+        ShortDescription: recortarTexto(texto(p.descripcionCorta), MAX_DESCRIPCION_CORTA),
         descripcion: texto(p.descripcion),
         marca: texto(p.marca),
         imagen: imagenes[0] ?? '',

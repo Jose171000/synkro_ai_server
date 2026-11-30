@@ -1,3 +1,4 @@
+import { MAX_DESCRIPCION_CORTA } from './ripley/ripley-publicacion';
 import { BLOQUEO_MELI, explicarBloqueoMeli } from './meli/moderacion-meli';
 import { modeloParaMeli } from './meli/modelo-meli';
 import { BadRequestException, ConflictException, HttpException, HttpStatus, Inject, Injectable, NotFoundException, OnModuleInit, Optional } from '@nestjs/common';
@@ -2156,9 +2157,9 @@ export class SyncService implements OnModuleInit {
             // El nombre de Ripley va en MAYÚSCULAS y con un máximo de 125 caracteres (sus reglas); la descripción corta, en texto plano.
             const propios: Record<string, string> = {};
             const nombre = String(datos.contenido.name ?? '').replace(/\s+/g, ' ').trim().toLocaleUpperCase('es').slice(0, 125);
-            const corta = String(datos.contenido.shortDescription ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 250);
+            const corta = String(datos.contenido.shortDescription ?? '').replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim();
             if (nombre) propios.name = nombre;
-            if (corta) propios.shortDescription = corta;
+            if (corta) propios.shortDescription = recortarTexto(corta, MAX_DESCRIPCION_CORTA);
             // La descripción completa de Ripley es una ficha HTML (la estándar de la agencia): va aparte de la de los demás canales.
             const completa = String(datos.contenido.description ?? '').trim().slice(0, 30000);
             if (completa) propios.description = completa;
@@ -2491,10 +2492,11 @@ export class SyncService implements OnModuleInit {
                 // Una variante de un producto con variantes lleva el código de su grupo (así Falabella las junta); una ficha suelta, su propio SKU.
                 // Solo si la categoría admite variantes (trae campos «…Variant»): si no, cada variante se publica como producto suelto.
                 // Calzado y ropa no traen campos «…Variant» pero varían por talla y color: Falabella agrupa ahí por ParentSku (los grupos de
-                // calzado que ya existen en las cuentas lo demuestran). Se manda solo si el producto es parte de un grupo; una ficha suelta
-                // de esas categorías sale como antes. Si Falabella responde que ParentSku no aplica, `noAplican` lo apaga solo.
+                // calzado que ya existen en las cuentas lo demuestran) y solo así lee Color y Talla; una ficha suelta de esas categorías
+                // también lo necesita («Field 'Color' cannot be empty» con el color puesto). Si Falabella responde que ParentSku no
+                // aplica, `noAplican` lo apaga solo.
                 parentSku: noAplican.has('parentsku')
-                    || !(categoriaAdmiteVariantes(categoryAttributes) || (!!(product as any).group && variacionPorTallaYColor(categoryAttributes))) ? undefined
+                    || !(categoriaAdmiteVariantes(categoryAttributes) || variacionPorTallaYColor(categoryAttributes)) ? undefined
                     : codigoPadre,
                 extraAttributes: propios,
             },

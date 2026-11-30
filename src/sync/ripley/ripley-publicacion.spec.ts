@@ -201,3 +201,20 @@ describe('decidirReenvio (evitar duplicados)', () => {
         expect(decidirReenvio({ ...envio, enviadoEn: 'ayer' }, null, ahora).bloqueado).toBe(false);
     });
 });
+
+describe('descripción corta de Ripley (máximo 180)', () => {
+    const larga = 'Mochila resistente al agua con portalaptop acolchado y varios bolsillos. '.repeat(4).trim();
+
+    it('al armar la fila se acorta sin pasar de 180 ni partir palabras', () => {
+        const corta = filaDeRipley({ sku: 'A', descripcionCorta: larga, imagenes: [], atributos: {} } as any, []).ShortDescription;
+        expect(corta.length).toBeLessThanOrEqual(180);
+        expect(larga.startsWith(corta)).toBe(true);
+        expect(corta.endsWith('.')).toBe(true);
+    });
+
+    it('avisa, sin bloquear el envío', () => {
+        const r = validarProductoParaRipley({ sku: 'A', descripcionCorta: larga, imagenes: [], atributos: {} } as any, []);
+        expect(r.avisos.join(' ')).toContain('se enviará acortada');
+        expect(r.errores.join(' ')).not.toContain('descripción corta');
+    });
+});

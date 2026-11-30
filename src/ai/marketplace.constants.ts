@@ -44,7 +44,7 @@ export const MARKETPLACE_PROMPT_RULES: Record<
         - name: Máximo 125 caracteres, SIEMPRE EN MAYÚSCULAS, sin emojis. Empieza por el tipo de producto y añade lo que lo distingue
           (material, capacidad, uso). Si incluyes género y color, que NO vayan juntos (por ejemplo "MOCHILA DE MUJER ... COLOR NEGRO" está
           bien; "MOCHILA MUJER NEGRO" no). Lo usan los buscadores de Ripley.com.
-        - shortDescription: Una o dos frases (máximo 250 caracteres), texto plano, sin HTML.
+        - shortDescription: Una o dos frases completas (máximo 180 caracteres contando espacios), texto plano, sin HTML.
         - description: TODO el detalle del producto: materiales, medidas, capacidad, usos y contenido del paquete. Admite HTML sencillo
           (<p>, <ul>, <li>, <b>). Sin datos de contacto, precios ni menciones a otras tiendas. (Si el producto ya tiene su ficha HTML
           general, esa es la que se publica; esta redacción es el respaldo.)

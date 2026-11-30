@@ -146,11 +146,12 @@ describe('calzado en Falabella: variantes por talla y color agrupadas por Parent
         expect(r.input.extraAttributes).toMatchObject({ color_basico: 'Burdeo', color: 'Burdeos', talla: '36' });
     });
 
-    it('una ficha suelta de calzado, una categoría sin talla y color, o una que ya dijo que ParentSku no aplica, salen como antes', () => {
+    it('una ficha suelta en una categoría de talla y color lleva su propio SKU como ParentSku; sin esa variación, o si no aplica, no', () => {
         const completos = { brand: 'G', genero: 'Mujer', color: 'Negro', color_basico: 'Negro', talla: '38' };
         const suelta: any = servicio.toFalabellaInput(variante('X-1', 'Negro', '38', { group: null, variantValues: null, aiAttributes: completos }), 'active', categoria);
         expect(suelta.input.sellerSku).toBe('X-1');
-        expect(suelta.input.parentSku).toBeUndefined();
+        // Sin ParentSku Falabella no lee Color ni Talla («Field 'Color' cannot be empty» con el color puesto).
+        expect(suelta.input.parentSku).toBe('X-1');
         const sinVariacion: any = servicio.toFalabellaInput(variante('X-2', 'Negro', '38'), 'active', [campo('genero', { options: ['Mujer'] })]);
         expect(sinVariacion.input.parentSku).toBeUndefined();
         const noAplica: any = servicio.toFalabellaInput(variante('X-3', 'Negro', '38', { aiAttributes: { ...completos, _noAplica: ['ParentSku'] } }), 'active', categoria);
