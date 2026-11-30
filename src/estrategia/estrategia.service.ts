@@ -83,6 +83,7 @@ export class EstrategiaService {
             assigneeName: nombreDe(t.assignee),
             executor: t.executor,
             origin: t.origin,
+            quote: t.quote ?? null,
             projectId: t.project?.id ?? null,
             dueDate: t.dueDate,
             vencida: estaVencida(t),

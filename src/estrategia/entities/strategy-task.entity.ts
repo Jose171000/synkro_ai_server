@@ -2,6 +2,7 @@ import { Column, CreateDateColumn, Entity, ManyToOne, PrimaryGeneratedColumn, Up
 import { Store } from '../../stores/entities/store.entity';
 import { User } from '../../users/entities/user.entity';
 import { StrategyProject } from './strategy-project.entity';
+import { Meeting } from '../../reuniones/entities/meeting.entity';
 
 export const ESTADOS_DE_TAREA = ['por_hacer', 'en_curso', 'revision_cliente', 'listo'] as const;
 export type EstadoDeTarea = typeof ESTADOS_DE_TAREA[number];
@@ -23,6 +24,14 @@ export class StrategyTask {
 
     @ManyToOne(() => StrategyProject, { onDelete: 'SET NULL', nullable: true })
     project: StrategyProject | null;
+
+    /** La reunión de la que salió, si salió de una. */
+    @ManyToOne(() => Meeting, { onDelete: 'SET NULL', nullable: true })
+    meeting: Meeting | null;
+
+    /** Lo que se dijo en la reunión, para comprobarlo. */
+    @Column({ type: 'text', nullable: true })
+    quote: string | null;
 
     @Column({ type: 'varchar', length: 160 })
     title: string;

@@ -10,10 +10,13 @@ import { Meeting } from './entities/meeting.entity';
 import { GoogleService } from './google.service';
 import { GoogleAdminController, GoogleCallbackController, ReunionesController } from './reuniones.controller';
 import { ReunionesService } from './reuniones.service';
+import { StrategyTask } from '../estrategia/entities/strategy-task.entity';
+import { ResumenIa } from './resumen-ia';
+import { TranscripcionesService } from './transcripciones.service';
 
 @Module({
-    imports: [RedisModule, StoresModule, TypeOrmModule.forFeature([GoogleAccount, Meeting, Store, StoreAssignment, User])],
+    imports: [RedisModule, StoresModule, TypeOrmModule.forFeature([GoogleAccount, Meeting, StrategyTask, Store, StoreAssignment, User])],
     controllers: [ReunionesController, GoogleAdminController, GoogleCallbackController],
-    providers: [GoogleService, ReunionesService],
+    providers: [GoogleService, ReunionesService, ResumenIa, TranscripcionesService],
 })
 export class ReunionesModule { }

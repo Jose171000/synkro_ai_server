@@ -197,6 +197,45 @@ export class GoogleService {
         }
     }
 
+    private async todas(url: string, campo: string): Promise<any[]> {
+        const salida: any[] = [];
+        let pagina = '';
+        do {
+            const j = await this.api(`${url}${url.includes('?') ? '&' : '?'}pageSize=100${pagina ? `&pageToken=${pagina}` : ''}`);
+            salida.push(...(j[campo] ?? []));
+            pagina = j.nextPageToken ?? '';
+        } while (pagina && salida.length < 5000);
+        return salida;
+    }
+
+    /**
+     * La transcripción de lo hablado en esa sala desde `desde`: «[hora] Nombre: texto». `enCurso` si la reunión o su
+     * transcripción siguen abiertas; texto vacío si todavía no hay líneas.
+     */
+    async transcripcion(meetCode: string, desde: Date): Promise<{ enCurso: boolean; texto: string }> {
+        const filtro = encodeURIComponent(`space.meeting_code = "${meetCode}"`);
+        const conferencias = (await this.todas(`${MEET}/conferenceRecords?filter=${filtro}`, 'conferenceRecords'))
+            .filter((c) => !c.startTime || new Date(c.startTime) >= desde)
+            .sort((a, b) => String(a.startTime).localeCompare(String(b.startTime)));
+        const hora = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', hour: '2-digit', minute: '2-digit', hour12: false });
+        const partes: string[] = [];
+        let enCurso = false;
+        for (const c of conferencias) {
+            if (!c.endTime) enCurso = true;
+            const transcripciones = await this.todas(`${MEET}/${c.name}/transcripts`, 'transcripts');
+            if (!transcripciones.length) continue;
+            const personas = await this.todas(`${MEET}/${c.name}/participants`, 'participants');
+            const nombres = new Map<string, string>(personas.map((p) => [p.name, p.signedinUser?.displayName || p.anonymousUser?.displayName || p.phoneUser?.displayName || 'Sin nombre']));
+            for (const t of transcripciones) {
+                if (t.state === 'STARTED') enCurso = true;
+                for (const l of await this.todas(`${MEET}/${t.name}/entries`, 'transcriptEntries')) {
+                    partes.push(`[${l.startTime ? hora.format(new Date(l.startTime)) : '--:--'}] ${nombres.get(l.participant) ?? 'Sin nombre'}: ${String(l.text ?? '').trim()}`);
+                }
+            }
+        }
+        return { enCurso, texto: partes.join('\n') };
+    }
+
     async borrarEvento(eventId: string): Promise<void> {
         await this.api(`${CALENDARIO}/calendars/primary/events/${encodeURIComponent(eventId)}?sendUpdates=all`, { method: 'DELETE' });
     }

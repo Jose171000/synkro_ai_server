@@ -42,6 +42,26 @@ export class Meeting {
     @Column({ type: 'varchar', length: 15, default: 'agendada' })
     status: 'agendada' | 'cancelada';
 
+    /** En qué va la transcripción de esta reunión. */
+    @Column({ type: 'varchar', length: 20, default: 'pendiente' })
+    transcriptStatus: 'pendiente' | 'procesando' | 'lista' | 'sin_transcripcion' | 'sin_resumen';
+
+    /** Lo dicho en la reunión, con hora y nombre. La ve el cliente. */
+    @Column({ type: 'text', nullable: true })
+    transcript: string | null;
+
+    @Column({ type: 'text', nullable: true })
+    summary: string | null;
+
+    @Column({ type: 'jsonb', default: [] })
+    keyPoints: string[];
+
+    @Column({ type: 'int', default: 0 })
+    attempts: number;
+
+    @Column({ type: 'timestamptz', nullable: true })
+    lastAttemptAt: Date | null;
+
     @CreateDateColumn({ type: 'timestamptz' })
     createdAt: Date;
 }

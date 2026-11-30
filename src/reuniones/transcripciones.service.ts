@@ -1,0 +1,184 @@
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { InjectRepository } from '@nestjs/typeorm';
+import { In, LessThan, Repository } from 'typeorm';
+import { StrategyTask } from '../estrategia/entities/strategy-task.entity';
+import { Store } from '../stores/entities/store.entity';
+import { StoreAssignment } from '../stores/entities/store-assignment.entity';
+import { User } from '../users/entities/user.entity';
+import { UserRole } from '../users/user-role';
+import { Meeting, MOTIVOS_GESTIONADA, MOTIVOS_SOLO_SYNC } from './entities/meeting.entity';
+import { GoogleService } from './google.service';
+import { PendienteDeReunion, ResumenIa } from './resumen-ia';
+
+const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const CADA = 5 * 60 * 1000;
+const ESPERA_ENTRE_INTENTOS = 10 * 60 * 1000;
+/** Pasado esto sin texto, se da por hecho que no hubo transcripción. */
+const PLAZO = 24 * 3600 * 1000;
+const MAXIMO_DE_FALLOS_DE_IA = 5;
+
+const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
+const motivoDe = (m: string) => (MOTIVOS_GESTIONADA as Record<string, string>)[m] ?? (MOTIVOS_SOLO_SYNC as Record<string, string>)[m] ?? m;
+
+export type EstadoDeTranscripcion = 'pendiente' | 'procesando' | 'lista' | 'sin_transcripcion' | 'sin_resumen';
+
+/**
+ * Después de cada reunión: trae la transcripción de Google, la resume con IA y, en tiendas gestionadas, crea los pendientes
+ * (docs/modulo-gestion-estrategia.md, sección 7.2). Cada reunión se toma de forma atómica para no procesarla dos veces.
+ */
+@Injectable()
+export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
+    private readonly logger = new Logger(TranscripcionesService.name);
+    private temporizador: NodeJS.Timeout | null = null;
+
+    constructor(
+        @InjectRepository(Meeting) private readonly reuniones: Repository<Meeting>,
+        @InjectRepository(StrategyTask) private readonly tareas: Repository<StrategyTask>,
+        @InjectRepository(Store) private readonly stores: Repository<Store>,
+        @InjectRepository(StoreAssignment) private readonly asignaciones: Repository<StoreAssignment>,
+        @InjectRepository(User) private readonly users: Repository<User>,
+        private readonly google: GoogleService,
+        private readonly ia: ResumenIa,
+    ) { }
+
+    onModuleInit() {
+        if (process.env.JEST_WORKER_ID) return;
+        this.temporizador = setInterval(() => void this.revisar().catch((e) => this.logger.error(e?.message)), CADA);
+        this.temporizador.unref?.();
+    }
+
+    onModuleDestroy() {
+        if (this.temporizador) clearInterval(this.temporizador);
+    }
+
+    /** Las reuniones ya terminadas que todavía esperan su transcripción. */
+    async revisar(ahora = new Date()): Promise<void> {
+        if (!(await this.google.disponible())) return;
+        const filas = await this.reuniones.find({ where: { status: 'agendada', transcriptStatus: 'pendiente', endAt: LessThan(new Date(ahora.getTime() - CADA)) }, take: 20 });
+        for (const m of filas) {
+            if (!m.meetCode || (m.lastAttemptAt && ahora.getTime() - m.lastAttemptAt.getTime() < ESPERA_ENTRE_INTENTOS)) continue;
+            await this.procesar(m.id, ahora).catch((e) => this.logger.error(`No se pudo procesar la reunión ${m.id}: ${e?.message}`));
+        }
+    }
+
+    /** Intenta completar una reunión. Devuelve en qué quedó. */
+    async procesar(id: string, ahora = new Date()): Promise<EstadoDeTranscripcion> {
+        const tomada = await this.reuniones.update({ id, status: 'agendada', transcriptStatus: In(['pendiente', 'sin_transcripcion', 'sin_resumen']) }, { transcriptStatus: 'procesando', lastAttemptAt: ahora });
+        const m = await this.reuniones.findOne({ where: { id }, relations: { store: true, createdBy: true } });
+        if (!m) throw new NotFoundException('Reunión no encontrada.');
+        if (!tomada.affected) return m.transcriptStatus;
+
+        try {
+            let transcripcion = m.transcript;
+            if (!transcripcion) {
+                const traida = m.meetCode ? await this.google.transcripcion(m.meetCode, m.createdAt) : { enCurso: false, texto: '' };
+                if (traida.enCurso || !traida.texto) {
+                    const vencida = !traida.enCurso && ahora.getTime() - m.endAt.getTime() > PLAZO;
+                    return this.dejar(id, vencida ? 'sin_transcripcion' : 'pendiente');
+                }
+                transcripcion = traida.texto;
+                // El texto se guarda antes de resumir: Google borra las líneas a los 30 días y la IA puede fallar.
+                await this.reuniones.update({ id }, { transcript: transcripcion });
+            }
+            let resumen;
+            try {
+                resumen = await this.ia.resumir(transcripcion, { tienda: m.store.name, userId: m.createdBy?.id ?? null });
+            } catch (e: any) {
+                this.logger.error(`La IA no pudo resumir la reunión ${id}: ${e?.message}`);
+                const fallos = m.attempts + 1;
+                await this.reuniones.update({ id }, { attempts: fallos });
+                return this.dejar(id, fallos >= MAXIMO_DE_FALLOS_DE_IA ? 'sin_resumen' : 'pendiente');
+            }
+            if (m.store.managed) await this.crearPendientes(m, resumen.pendientes);
+            await this.reuniones.update({ id }, { summary: resumen.resumen, keyPoints: resumen.puntos, transcriptStatus: 'lista' });
+            return 'lista';
+        } catch (e) {
+            await this.dejar(id, 'pendiente');
+            throw e;
+        }
+    }
+
+    private async dejar(id: string, estado: EstadoDeTranscripcion): Promise<EstadoDeTranscripcion> {
+        await this.reuniones.update({ id }, { transcriptStatus: estado });
+        return estado;
+    }
+
+    private async crearPendientes(m: Meeting, pendientes: PendienteDeReunion[]): Promise<void> {
+        if (!pendientes.length || (await this.tareas.count({ where: { meeting: { id: m.id } } }))) return;
+        const [aCargo, admins] = await Promise.all([
+            this.asignaciones.find({ where: { store: { id: m.store.id } }, relations: { user: true } }),
+            this.users.find({ where: { role: UserRole.ADMIN, isActive: true }, select: { id: true, name: true, lastName: true } }),
+        ]);
+        const equipo = [...aCargo.map((a) => a.user), ...admins];
+        const principal = aCargo.find((a) => a.principal)?.user ?? null;
+        // Solo se asigna por nombre si ese nombre señala a una única persona del equipo.
+        const porNombre = (quien: string) => {
+            const buscado = normalizar(quien);
+            const hallados = [...new Set(equipo.filter((u) => {
+                const completo = normalizar(`${u.name ?? ''} ${u.lastName ?? ''}`);
+                return completo === buscado || normalizar(u.name ?? '') === buscado;
+            }).map((u) => u.id))];
+            return hallados.length === 1 ? hallados[0] : null;
+        };
+        await this.tareas.save(pendientes.map((p) => {
+            const nombrado = p.lado === 'synkro' && p.quien ? porNombre(p.quien) : null;
+            const asignado = p.lado === 'synkro' ? nombrado ?? principal?.id ?? null : null;
+            return this.tareas.create({
+                store: { id: m.store.id } as Store,
+                meeting: { id: m.id } as Meeting,
+                project: null,
+                title: p.titulo,
+                // Si se nombró a alguien que no es del equipo, queda dicho para quien lo revise.
+                description: [p.detalle, p.quien && !nombrado ? `Se nombró a: ${p.quien}.` : null].filter(Boolean).join(' ') || null,
+                quote: p.cita,
+                status: 'por_hacer',
+                side: p.lado,
+                assignee: asignado ? ({ id: asignado } as User) : null,
+                executor: p.ejecutor,
+                origin: 'reunion',
+                visibleToClient: true,
+                needsConfirmation: p.porConfirmar || (p.lado === 'synkro' && !!p.quien && !nombrado),
+                createdById: m.createdBy?.id ?? null,
+            });
+        }));
+    }
+
+    /** Reuniones que ya pasaron (o ya procesadas), con su resumen. Sin el texto completo. */
+    async realizadas(storeId: string, ahora = new Date()) {
+        const filas = await this.reuniones.find({ where: { store: { id: storeId }, status: 'agendada' }, relations: { createdBy: true }, order: { startAt: 'DESC' }, take: 40 });
+        return filas
+            .filter((m) => m.endAt <= ahora || m.transcriptStatus === 'lista')
+            .map((m) => ({
+                id: m.id,
+                reasonLabel: motivoDe(m.reason),
+                startAt: m.startAt,
+                status: m.transcriptStatus,
+                summary: m.summary,
+                keyPoints: m.keyPoints ?? [],
+                hasTranscript: !!m.transcript,
+            }));
+    }
+
+    private async reunionDe(storeId: string, id: string): Promise<Meeting> {
+        const m = UUID.test(id ?? '') ? await this.reuniones.findOne({ where: { id, store: { id: storeId }, status: 'agendada' } }) : null;
+        if (!m) throw new NotFoundException('Reunión no encontrada.');
+        return m;
+    }
+
+    async texto(storeId: string, id: string) {
+        const m = await this.reunionDe(storeId, id);
+        return { transcript: m.transcript ?? '' };
+    }
+
+    /** «Buscar ahora», para la agencia: no espera al horario ni al temporizador. */
+    async buscarAhora(userId: string, storeId: string, id: string) {
+        const user = await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } });
+        if (user?.role !== UserRole.ADMIN && !(await this.asignaciones.exist({ where: { store: { id: storeId }, user: { id: userId } } }))) {
+            throw new ForbiddenException('Solo el equipo de Synkro puede pedirlo.');
+        }
+        await this.reunionDe(storeId, id);
+        if (!(await this.stores.exist({ where: { id: storeId } }))) throw new NotFoundException('Tienda no encontrada.');
+        if (!(await this.google.disponible())) throw new BadRequestException('La cuenta de Google no está conectada.');
+        return { status: await this.procesar(id) };
+    }
+}

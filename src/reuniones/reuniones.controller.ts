@@ -10,6 +10,7 @@ import { RequirePermission, StoreAccessGuard } from '../stores/store-access.guar
 import { UserRole } from '../users/user-role';
 import { GoogleService } from './google.service';
 import { ReunionesService } from './reuniones.service';
+import { TranscripcionesService } from './transcripciones.service';
 
 export class ReservarDto {
     @IsISO8601()
@@ -27,13 +28,34 @@ export class ReservarDto {
 @RequireSection('estrategia')
 @Controller('estrategia/reuniones')
 export class ReunionesController {
-    constructor(private readonly reuniones: ReunionesService) { }
+    constructor(private readonly reuniones: ReunionesService, private readonly transcripciones: TranscripcionesService) { }
 
     @Get()
     @RequirePermission('estrategia.ver')
     @ApiOperation({ summary: 'Reuniones por venir de la tienda y los motivos que puede elegir' })
     listar(@Req() req) {
         return this.reuniones.listar(req.store.storeId);
+    }
+
+    @Get('realizadas')
+    @RequirePermission('estrategia.ver')
+    @ApiOperation({ summary: 'Reuniones que ya pasaron, con su resumen y puntos importantes' })
+    realizadas(@Req() req) {
+        return this.transcripciones.realizadas(req.store.storeId);
+    }
+
+    @Get(':id/transcripcion')
+    @RequirePermission('estrategia.ver')
+    @ApiOperation({ summary: 'La transcripción completa de una reunión' })
+    texto(@Param('id') id: string, @Req() req) {
+        return this.transcripciones.texto(req.store.storeId, id);
+    }
+
+    @Post(':id/transcripcion')
+    @RequirePermission('estrategia.ver')
+    @ApiOperation({ summary: 'Busca ahora la transcripción y la resume (solo la agencia)' })
+    buscar(@Param('id') id: string, @Req() req) {
+        return this.transcripciones.buscarAhora(req.user.id, req.store.storeId, id);
     }
 
     @Get('horarios')
