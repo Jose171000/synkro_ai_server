@@ -1371,11 +1371,11 @@ export class SyncService implements OnModuleInit {
     }
 
     /** Avisa a la persona cómo salió el envío de un producto a Ripley (lo hace la cola, no hay nadie mirando la pantalla). */
-    async avisarEnvioARipley(userId: string, productId: string, resultado: { ok: boolean; texto: string; sku?: string }): Promise<void> {
+    async avisarEnvioARipley(userId: string, productId: string, resultado: { ok: boolean; parcial?: boolean; texto: string; sku?: string }): Promise<void> {
         await this.notifications.notify(userId, {
             type: resultado.ok ? 'publish' : 'publish-error',
-            severity: resultado.ok ? 'success' : 'error',
-            title: resultado.ok ? 'Enviado a Ripley' : 'No se pudo enviar a Ripley',
+            severity: resultado.ok ? 'success' : resultado.parcial ? 'warning' : 'error',
+            title: resultado.ok ? 'Enviado a Ripley' : resultado.parcial ? 'Enviado a Ripley, con productos que no salieron' : 'No se pudo enviar a Ripley',
             body: resultado.texto.slice(0, 500),
             marketplace: 'ripley',
             meta: { productId, sku: resultado.sku },

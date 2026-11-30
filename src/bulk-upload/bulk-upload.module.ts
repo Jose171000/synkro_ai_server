@@ -24,6 +24,7 @@ import { BulkBatch } from './entities/bulk-batch.entity';
 import { BulkBatchItem } from './entities/bulk-batch-item.entity';
 import { BulkBatchService } from './bulk-batch.service';
 import { EdicionMasivaService } from './edicion-masiva.service';
+import { AlinearCategoriasRipley } from './alinear-categorias-ripley';
 
 @Module({
     imports: [
@@ -49,6 +50,6 @@ import { EdicionMasivaService } from './edicion-masiva.service';
         CategoryProcessor,
         ProductEditProcessor,
         CategoryEditProcessor,
-        BatchNotificationService, BulkBatchService, EdicionMasivaService, SectionAccessGuard, CategoriaUnicaDeLote],
+        BatchNotificationService, BulkBatchService, EdicionMasivaService, SectionAccessGuard, CategoriaUnicaDeLote, AlinearCategoriasRipley],
 })
 export class BulkUploadModule { }

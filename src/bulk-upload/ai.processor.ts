@@ -14,6 +14,7 @@ import { tamanoDeTandaFalabella } from './tanda-falabella';
 import { CategoriaUnicaDeLote, TurnoDeCategoria } from './categoria-unica-de-lote';
 import { categoriasElegidas } from '../ai/categorias-elegidas';
 import { ProductGroupsService } from '../products/product-groups.service';
+import { AlinearCategoriasRipley } from './alinear-categorias-ripley';
 
 /** Ripley admite un envío de productos cada 15 minutos por tienda: se espera un poco más antes del siguiente. */
 export const ESPERA_ENTRE_ENVIOS_A_RIPLEY_MS = 16 * 60_000;
@@ -35,6 +36,7 @@ export class AiProcessor extends WorkerHost {
         @Optional() private readonly grupos?: ProductGroupsService,
         @Optional() private readonly ripley?: RipleyPublicacionService,
         @Optional() @InjectQueue('generate-listings-queue') private readonly cola?: Queue,
+        @Optional() private readonly alinearCategorias?: AlinearCategoriasRipley,
     ) {
         super();
         console.log(`[AiProcessor] Productos procesados a la vez: ${CONCURRENCIA_IA} (AI_QUEUE_CONCURRENCY)`);
@@ -305,26 +307,32 @@ export class AiProcessor extends WorkerHost {
         try {
             const deRedis = await this.batchNotification.takeDeferred(batchId, 'ripley');
             const deLaBase = await this.bulkBatch.pendientesDeRipley(batchId);
-            await this.encolarRipley(batchId, [...new Set([...deRedis, ...deLaBase])], scope, elegidas);
+            const ids = [...new Set([...deRedis, ...deLaBase])];
+            // Antes de enviar, los productos del mismo tipo quedan en la misma categoría. Si falla, se envía como está.
+            const ajustados = await this.alinearCategorias?.alinear(scope, ids).catch((error: any) => {
+                console.warn(`[AiProcessor] No se pudieron igualar las categorías del lote ${batchId}: ${error?.message}`);
+                return [] as string[];
+            }) ?? [];
+            await this.encolarRipley(batchId, ids, scope, elegidas, ajustados);
         } catch (error: any) {
             console.warn(`[AiProcessor] No se pudo encolar el lote ${batchId} para Ripley: ${error?.message}`);
         }
     }
 
     /** Un trabajo por cuenta y por archivo; si no caben en uno, los siguientes salen separados por el límite de Ripley. */
-    private async encolarRipley(batchId: string, ids: string[], scope: { userId: string; storeId?: string }, elegidas: CuentasElegidas = {}) {
+    private async encolarRipley(batchId: string, ids: string[], scope: { userId: string; storeId?: string }, elegidas: CuentasElegidas = {}, ajustados: string[] = []) {
         if (!scope.storeId || !ids.length || !this.cola) return;
         const cuentas = cuentasParaPublicar(await this.cuentasDe(scope.storeId, 'ripley'), elegidas['ripley']);
         for (const connectionId of cuentas) {
             for (let i = 0; i < ids.length; i += MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY) {
                 await this.cola.add('enviar-ripley', {
-                    batchId, userId: scope.userId, storeId: scope.storeId, connectionId, productIds: ids.slice(i, i + MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY), intento: 0,
+                    batchId, userId: scope.userId, storeId: scope.storeId, connectionId, productIds: ids.slice(i, i + MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY), intento: 0, ...(i === 0 && ajustados.length ? { ajustados } : {}),
                 }, { delay: (i / MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY) * ESPERA_ENTRE_ENVIOS_A_RIPLEY_MS, attempts: 1, removeOnComplete: true });
             }
         }
     }
 
-    private async enviarARipley(d: { batchId: string; userId: string; storeId: string; connectionId: string; productIds: string[]; intento?: number }) {
+    private async enviarARipley(d: { batchId: string; userId: string; storeId: string; connectionId: string; productIds: string[]; intento?: number; ajustados?: string[] }) {
         if (!this.ripley) return { status: 'omitido' };
         const r = await this.ripley.publicarLote({ userId: d.userId, storeId: d.storeId }, d.productIds, d.connectionId);
         const intento = Number(d.intento ?? 0);
@@ -338,20 +346,21 @@ export class AiProcessor extends WorkerHost {
         }
         await this.bulkBatch.ripleyResultado(d.batchId, r);
         console.log(`[AiProcessor] Lote ${d.batchId} → Ripley: ${r.enviados.length} enviados, ${r.rechazados.length} rechazados, ${r.porReintentar.length} por reintentar.`);
-        await this.avisarDeRipley(d.userId, r);
+        await this.avisarDeRipley(d.userId, r, d.ajustados);
         return { status: 'completed', importId: r.importId, enviados: r.enviados.length };
     }
 
     /** Un solo aviso por envío, con lo que salió, lo que no y lo que se cambió a GENÉRICO. */
-    private async avisarDeRipley(userId: string, r: Awaited<ReturnType<RipleyPublicacionService['publicarLote']>>) {
+    private async avisarDeRipley(userId: string, r: Awaited<ReturnType<RipleyPublicacionService['publicarLote']>>, ajustados: string[] = []) {
         const primero = r.enviados[0] ?? r.rechazados[0];
         if (!primero) return;
         const partes = [
             r.enviados.length ? `${r.enviados.length} producto(s) enviados (importación ${r.importId}); Ripley los revisa antes de mostrarlos.` : '',
+            ajustados.length ? `Se igualó la categoría de ${ajustados.length} con la de sus parecidos (${ajustados.slice(0, 5).join(', ')}${ajustados.length > 5 ? '…' : ''}).` : '',
             r.genericos.length ? `${r.genericos.length} salieron como GENÉRICO: ${r.genericos.slice(0, 5).map((g) => `${g.sku} («${g.marca}»)`).join(', ')}${r.genericos.length > 5 ? '…' : ''}.` : '',
             r.rechazados.length ? `${r.rechazados.length} no se enviaron. ${r.rechazados.slice(0, 2).map((x) => `${x.sku}: ${x.motivo}`).join(' · ')} El detalle está en IA Productos → Cargas masivas.` : '',
         ];
-        await this.syncService.avisarEnvioARipley(userId, primero.id, { ok: r.enviados.length > 0 && !r.rechazados.length, texto: partes.filter(Boolean).join(' '), sku: primero.sku }).catch(() => undefined);
+        await this.syncService.avisarEnvioARipley(userId, primero.id, { ok: r.enviados.length > 0 && !r.rechazados.length, parcial: r.enviados.length > 0 && r.rechazados.length > 0, texto: partes.filter(Boolean).join(' '), sku: primero.sku }).catch(() => undefined);
     }
 
     /** Deja listos para Falabella los productos de una tanda y la envía; cada producto queda anotado como enviado o rechazado. */

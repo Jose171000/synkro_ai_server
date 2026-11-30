@@ -621,6 +621,32 @@ Responde solo JSON: {"producto_es": "...", "categoria_vende": "...", "ok": true|
     return { ok: r.ok, motivo: String(r.motivo ?? '').slice(0, 200) };
   }
 
+  /**
+   * Productos de una misma carga: cuáles son el mismo tipo de artículo que los de una categoría de referencia y deberían estar en ella.
+   * Solo propone categorías de la lista; quien llama las verifica antes de aplicarlas. El SKU no se envía.
+   */
+  public async igualarCategorias(
+    productos: { nombre: string; tipo?: string | null; categoria: string | null }[],
+    referencias: { id: string; ruta: string }[],
+  ): Promise<{ indice: number; categoriaId: string }[]> {
+    const lista = productos.map((p, i) => `P${i + 1}. ${p.nombre}${p.tipo ? ` (tipo: ${p.tipo})` : ''} -> categoría actual: ${p.categoria ?? 'ninguna'}`).join('\n');
+    const r = await this.jsonDeIa(`Eres un revisor de catálogo. Estos productos se cargaron juntos y los del mismo tipo de artículo deben quedar en la misma categoría.
+
+Productos:
+${lista}
+
+Categorías de referencia (ya usadas por varios de ellos):
+${referencias.map(c => `ID: "${c.id}" -> ${c.ruta}`).join('\n')}
+
+Indica SOLO los productos sin categoría, o con una distinta, que son el MISMO tipo de artículo que los de una categoría de referencia.
+No cambies un producto que es otro tipo de artículo, aunque comparta tema o temporada (un bolso de playa es un bolso; una salida de playa es ropa).
+Ante la duda, no lo incluyas.
+Responde solo JSON: {"cambios": [{"producto": "P1", "category_id": "<ID de referencia>"}]}`);
+    return (Array.isArray(r?.cambios) ? r.cambios : [])
+      .map((c: any) => ({ indice: Number(String(c?.producto ?? '').replace(/^P/i, '')) - 1, categoriaId: String(c?.category_id ?? '') }))
+      .filter((c: { indice: number; categoriaId: string }) => Number.isInteger(c.indice) && !!productos[c.indice] && referencias.some(x => x.id === c.categoriaId));
+  }
+
   private async pedirCategoria(
     nombre: string,
     descripcion: string,
