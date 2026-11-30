@@ -14,13 +14,13 @@ const ACORDADO: Record<StoreRole, Partial<Record<Permiso, boolean>>> = {
         'productos.ver': true, 'canales.ver': true, 'ventas.ver': true, 'analiticas.ver': true, 'costos.ver': true,
         'ventas.contacto': false, 'productos.editar': false, 'productos.eliminar': false, 'productos.descargar': false, 'inventario.editar': false,
         'canales.publicar': false, 'canales.conectar': false, 'cambios.aprobar': false, 'ventas.registrar': false, 'ventas.descargar': false,
-        'estrategia.ver': true, 'estrategia.aprobar': false, 'solicitudes.crear': false,
+        'estrategia.ver': true, 'estrategia.aprobar': false, 'solicitudes.crear': false, 'reuniones.reservar': false,
     },
     editor: {
         'productos.ver': true, 'canales.ver': true, 'ventas.ver': true, 'analiticas.ver': true, 'costos.ver': true,
         'ventas.contacto': true, 'productos.editar': true, 'productos.eliminar': true, 'productos.descargar': true, 'inventario.editar': true,
         'canales.publicar': true, 'canales.conectar': false, 'cambios.aprobar': false, 'ventas.registrar': true, 'ventas.descargar': true,
-        'estrategia.ver': true, 'estrategia.aprobar': false, 'solicitudes.crear': true,
+        'estrategia.ver': true, 'estrategia.aprobar': false, 'solicitudes.crear': true, 'reuniones.reservar': true,
     },
     owner: Object.fromEntries(PERMISOS.map((p) => [p, true])),
 };

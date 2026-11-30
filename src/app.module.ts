@@ -22,6 +22,7 @@ import { SyncModule } from './sync/sync.module';
 import { StoresModule } from './stores/stores.module';
 import { AdminModule } from './admin/admin.module';
 import { EstrategiaModule } from './estrategia/estrategia.module';
+import { ReunionesModule } from './reuniones/reuniones.module';
 import { ReportsModule } from './reports/reports.module';
 import { CrmModule } from './crm/crm.module';
 import { NotificationsModule } from './notifications/notifications.module';
@@ -141,6 +142,7 @@ import { McpModule } from './mcp/mcp.module';
     StoresModule,
     AdminModule,
     EstrategiaModule,
+    ReunionesModule,
     ReportsModule,
     CrmModule,
     NotificationsModule,
