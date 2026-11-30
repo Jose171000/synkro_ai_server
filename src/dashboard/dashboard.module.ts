@@ -15,17 +15,19 @@ import { SyncChangeRequest } from '../sync/entities/sync-change-request.entity';
 import { Store } from '../stores/entities/store.entity';
 import { DashboardInsightsService } from './dashboard-insights.service';
 import { StoresModule } from '../stores/stores.module';
+import { StoreProject } from '../admin/entities/store-project.entity';
+import { ProyectosService } from './proyectos.service';
 
 @Module({
     imports: [
         TypeOrmModule.forFeature([
             MarketplaceConnection, ListingLink, MarketplaceOrder,
-            Product, Notification, User, ClientProfile, Payment, MonthlyBilling, SyncChangeRequest, Store,
+            Product, Notification, User, ClientProfile, Payment, MonthlyBilling, SyncChangeRequest, Store, StoreProject,
         ]),
         StoresModule,
     ],
     controllers: [DashboardController],
-    providers: [DashboardService, DashboardInsightsService],
+    providers: [DashboardService, DashboardInsightsService, ProyectosService],
     exports: [DashboardService, DashboardInsightsService],
 })
 export class DashboardModule { }

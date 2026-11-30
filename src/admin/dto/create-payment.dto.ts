@@ -1,7 +1,12 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, Min } from 'class-validator';
+import { IsDateString, IsIn, IsNotEmpty, IsNumber, IsOptional, IsString, IsUUID, Min } from 'class-validator';
 
 export class CreatePaymentDto {
+    @ApiPropertyOptional({ description: 'Proyecto de pago único al que corresponde' })
+    @IsOptional()
+    @IsUUID()
+    projectId?: string;
+
     @ApiProperty({ example: 1500.00 })
     @IsNumber()
     @Min(0.01)

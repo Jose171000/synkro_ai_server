@@ -21,6 +21,10 @@ export class Payment {
     @Index()
     store: Store | null;
 
+    /** El proyecto de pago único al que corresponde, si es de uno. */
+    @Column({ type: 'uuid', nullable: true })
+    projectId: string | null;
+
     @Column('decimal', { precision: 12, scale: 2 })
     amount: number;
 

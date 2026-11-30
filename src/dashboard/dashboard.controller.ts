@@ -1,4 +1,4 @@
-import { Body, Controller, Get, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -9,6 +9,8 @@ import { DashboardInsightsService } from './dashboard-insights.service';
 import { UpdateStorePlanDto } from './dto/update-store-plan.dto';
 import { CreatePaymentDto } from '../admin/dto/create-payment.dto';
 import { RequirePermission, StoreAccessGuard } from '../stores/store-access.guard';
+import { ProyectosService } from './proyectos.service';
+import { CreateStoreProjectDto, UpdateStoreProjectDto } from './dto/store-project.dto';
 
 @ApiTags('dashboard')
 @ApiBearerAuth()
@@ -18,7 +20,32 @@ export class DashboardController {
     constructor(
         private readonly dashboard: DashboardService,
         private readonly insights: DashboardInsightsService,
+        private readonly proyectos: ProyectosService,
     ) { }
+
+    @Post('agency/stores/:id/projects')
+    @UseGuards(RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @ApiOperation({ summary: 'Agrega un proyecto de pago único a una tienda', description: 'Convive con su plan mensual. El plazo corre en días hábiles de Perú desde el primer pago.' })
+    createProject(@Param('id', ParseUUIDPipe) id: string, @Body() dto: CreateStoreProjectDto) {
+        return this.proyectos.crear(id, dto);
+    }
+
+    @Patch('agency/projects/:projectId')
+    @UseGuards(RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @ApiOperation({ summary: 'Cambia un proyecto (datos, fecha límite o entrega)' })
+    updateProject(@Param('projectId', ParseUUIDPipe) projectId: string, @Body() dto: UpdateStoreProjectDto) {
+        return this.proyectos.actualizar(projectId, dto);
+    }
+
+    @Delete('agency/projects/:projectId')
+    @UseGuards(RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @ApiOperation({ summary: 'Elimina un proyecto sin pagos' })
+    removeProject(@Param('projectId', ParseUUIDPipe) projectId: string) {
+        return this.proyectos.eliminar(projectId);
+    }
 
     @Get('summary')
     @UseGuards(StoreAccessGuard)

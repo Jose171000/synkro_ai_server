@@ -10,6 +10,7 @@ import { Payment } from '../admin/entities/payment.entity';
 import { Store } from '../stores/entities/store.entity';
 import { CreatePaymentDto } from '../admin/dto/create-payment.dto';
 import { DashboardService } from './dashboard.service';
+import { ProyectosService } from './proyectos.service';
 import { ESTADOS_QUE_NO_CUENTAN } from '../sync/estado-de-venta';
 import { UpdateStorePlanDto } from './dto/update-store-plan.dto';
 import {
@@ -135,6 +136,7 @@ export class DashboardInsightsService {
         @InjectRepository(Payment) private readonly payments: Repository<Payment>,
         @InjectRepository(Store) private readonly stores: Repository<Store>,
         private readonly summary: DashboardService,
+        private readonly proyectos: ProyectosService,
     ) { }
 
     // ─────────────────────────────────────────────────────────────
@@ -154,7 +156,8 @@ export class DashboardInsightsService {
             this.changes.count({ where: { store: { id: scope.storeId }, status: 'pending' } }),
             scope.verPlan === false ? Promise.resolve(null) : this.planDeLaTienda(scope.storeId, hoy),
         ]);
-        return { ganadoras, porDespachar, ventasDiarias, pendientesDeRevision, plan };
+        const proyectos = scope.verPlan === false ? [] : (await this.proyectos.porTienda([scope.storeId], hoy)).get(scope.storeId) ?? [];
+        return { ganadoras, porDespachar, ventasDiarias, pendientesDeRevision, plan, proyectos };
     }
 
     /**
@@ -368,6 +371,7 @@ export class DashboardInsightsService {
             ),
         ]);
 
+        const proyectosDe = await this.proyectos.porTienda(tiendas.map(t => t.id), hoy);
         const pagoDe = new Map(ultimosPagos.map(p => [p.storeId, p]));
         const diasDe = new Map<string, { dia: string; pedidos: number; importe: number }[]>();
         for (const f of ventas) {
@@ -423,15 +427,22 @@ export class DashboardInsightsService {
                 ultimoPago: pago ? { fecha: pago.paidAt, monto: Number(pago.amount) } : null,
                 propuesta,
                 notasDePropuesta: tienda.proposalNotes ?? null,
+                proyectos: proyectosDe.get(tienda.id) ?? [],
             };
         });
 
         // Primero lo que hay que cobrar o vigilar: vencidos, luego por vencer, luego el resto por lo que cobrar y vender.
-        const peso = (f: typeof filas[number]) =>
-            f.plan.estadoPago === 'vencido' ? 3 : f.plan.estadoPago === 'vence_hoy' ? 2.5 : f.plan.estadoPago === 'por_vencer' ? 2 : 0;
+        // También lo urgente de sus proyectos: entregas atrasadas o por vencer y saldos de lo ya entregado.
+        const peso = (f: typeof filas[number]) => Math.max(
+            f.plan.estadoPago === 'vencido' ? 3 : f.plan.estadoPago === 'vence_hoy' ? 2.5 : f.plan.estadoPago === 'por_vencer' ? 2 : 0,
+            ...f.proyectos.filter(p => p.abierto).map(p => (p.entrega === 'atrasado' ? 3 : p.entrega === 'vence_hoy' || (p.entrega === 'entregado' && p.saldo > 0) ? 2.5 : p.entrega === 'por_vencer' ? 2 : 1)),
+        );
         filas.sort((a, b) => peso(b) - peso(a) || b.plan.cobro.total - a.plan.cobro.total || b.ventas.mes - a.ventas.mes);
 
         const conPlan = filas.filter(f => f.plan.modelo !== 'ninguno');
+        // Lo que falta cobrar de proyectos abiertos (el saldo ya lleva IGV).
+        const saldos = filas.flatMap(f => f.proyectos.filter(p => p.saldo > 0).map(p => desglosarIgv(p.saldo, true)));
+        const porProyectos = sumarImportes(...saldos);
         const vencidos = conPlan.filter(f => f.plan.estadoPago === 'vencido');
         const proximos = conPlan.filter(f => f.plan.estadoPago === 'por_vencer' || f.plan.estadoPago === 'vence_hoy');
         const total = (lista: typeof filas) => sumarImportes(...lista.flatMap(f => [f.plan.cobro.cuota, f.plan.cobro.comision]));
@@ -449,7 +460,9 @@ export class DashboardInsightsService {
                 // Lo recurrente: cuotas fijas llevadas a mes y sin IGV.
                 ingresoFijoMensual: redondear(conPlan.reduce((s, f) => s + mensualizar(f.plan.cobro.cuota?.subtotal ?? 0, f.plan.frecuencia), 0)),
                 // Lo que debe ingresar hasta la fecha de cobro de cada cliente: cuota + comisión acumulada, ya con su IGV.
-                porIngresar: total(conPlan),
+                porIngresar: sumarImportes(...conPlan.flatMap(f => [f.plan.cobro.cuota, f.plan.cobro.comision]), ...saldos),
+                porIngresarProyectos: porProyectos,
+                proyectosAbiertos: filas.reduce((n, f) => n + f.proyectos.filter(p => p.abierto).length, 0),
                 porIngresarCuotas: soloCuota(conPlan),
                 porIngresarComisiones: soloComision(conPlan),
                 comisionAcumulada: redondear(conPlan.reduce((s, f) => s + (f.plan.cobro.comision?.subtotal ?? 0), 0)),
@@ -457,7 +470,7 @@ export class DashboardInsightsService {
                 cobradoEsteMes: Number(cobradoMes?.total ?? 0),
                 vencidos: resumen(vencidos),
                 proximos: resumen(proximos),
-                sinPlan: filas.length - conPlan.length,
+                sinPlan: filas.filter(f => f.plan.modelo === 'ninguno' && !f.proyectos.some(p => p.abierto)).length,
                 porModelo: {
                     fijo: filas.filter(f => f.plan.modelo === 'fijo').length,
                     comision: filas.filter(f => f.plan.modelo === 'comision').length,
@@ -476,7 +489,7 @@ export class DashboardInsightsService {
             totales: {
                 clientes: 0, ventasDelMes: 0, pedidosDelMes: 0, ingresoFijoMensual: 0,
                 porIngresar: cero, porIngresarCuotas: cero, porIngresarComisiones: cero,
-                comisionAcumulada: 0, comisionProyectada: 0, cobradoEsteMes: 0,
+                comisionAcumulada: 0, comisionProyectada: 0, cobradoEsteMes: 0, porIngresarProyectos: cero, proyectosAbiertos: 0,
                 vencidos: { cantidad: 0, ...cero }, proximos: { cantidad: 0, ...cero }, sinPlan: 0,
                 porModelo: { fijo: 0, comision: 0, mixto: 0 },
             },
@@ -529,14 +542,18 @@ export class DashboardInsightsService {
         const tienda = await this.stores.findOne({ where: { id: storeId }, relations: { owner: true } });
         if (!tienda) throw new NotFoundException('Tienda no encontrada');
 
+        // Un pago de proyecto es de una sola vez: no adelanta la fecha del plan mensual.
+        const proyecto = dto.projectId ? await this.proyectos.deLaTienda(dto.projectId, storeId) : null;
         const pago = await this.payments.save(this.payments.create({
             ...dto,
+            ...(proyecto ? { type: 'unico' as const, frequency: undefined } : {}),
             currency: dto.currency || tienda.planCurrency || 'PEN',
             store: { id: storeId } as any,
             client: { id: tienda.owner.id } as any,
         }));
 
-        if (dto.type === 'recurrente' && tienda.billingModel !== 'ninguno') {
+        if (proyecto) await this.proyectos.iniciarPlazo(proyecto, dto.paidAt);
+        if (!proyecto && dto.type === 'recurrente' && tienda.billingModel !== 'ninguno') {
             tienda.nextDueDate = avanzarVencimiento(tienda.nextDueDate, dto.paidAt.slice(0, 10), dto.frequency ?? tienda.feeFrequency);
             await this.stores.save(tienda);
         }
