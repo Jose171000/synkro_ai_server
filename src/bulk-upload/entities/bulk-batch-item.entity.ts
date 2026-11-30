@@ -34,6 +34,14 @@ export class BulkBatchItem {
     @Column({ type: 'text', nullable: true })
     falabellaError: string | null;
 
+    /** Estado del envío a Ripley: «pendiente», «enviado» o «rechazado»; nulo si no va a Ripley. */
+    @Column({ type: 'varchar', nullable: true })
+    ripleyStatus: string | null;
+
+    /** Por qué no se envió a Ripley o, si salió, qué se cambió (marca GENÉRICO). */
+    @Column({ type: 'text', nullable: true })
+    ripleyError: string | null;
+
     /** Los datos del trabajo de la cola (precio, fotos ya subidas, canales…), para poder reintentarlo. */
     @Column('jsonb', { nullable: true })
     payload: Record<string, any> | null;

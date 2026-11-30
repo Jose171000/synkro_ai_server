@@ -540,9 +540,15 @@ export class EcommerceSyncService implements OnModuleInit {
         const falloOfertas = String(ofertas?.status ?? '').toUpperCase() === 'FAILED' || Number(ofertas?.lines_in_error) > 0;
         const falloProductos = Number(productos?.lines_in_error ?? productos?.transform_lines_in_error) > 0;
         if (!falloOfertas && !falloProductos) return;
-        const detalle = falloProductos && envio.productImportId
-            ? await api.reporteDeErrores(auth, 'productos', envio.productImportId, 3).catch(() => [] as string[])
-            : await api.reporteDeErrores(auth, 'ofertas', envio.importId, 3).catch(() => [] as string[]);
+        const reporte = [
+            ...(falloProductos && envio.productImportId ? await api.reporteDeErrores(auth, 'productos', envio.productImportId, 200).catch(() => [] as string[]) : []),
+            ...(falloOfertas ? await api.reporteDeErrores(auth, 'ofertas', envio.importId, 200).catch(() => [] as string[]) : []),
+        ];
+        // Un envío de una carga masiva lleva muchos productos: si todos los errores dicen su SKU y ninguno es este, sigue en proceso.
+        const sku = String((enlace.product as any)?.sku ?? '');
+        const suyas = sku ? reporte.filter((l) => l.includes(`(SKU ${sku})`)) : [];
+        if (sku && !suyas.length && reporte.length && reporte.every((l) => l.includes('(SKU '))) return;
+        const detalle = (suyas.length ? suyas : reporte).slice(0, 3);
         enlace.syncStatus = 'error';
         enlace.lastError = `Ripley rechazó el envío (importación ${envio.importId})${detalle.length ? `: ${detalle.join(' · ')}` : '.'}`.slice(0, 500);
         await this.links.save(enlace);

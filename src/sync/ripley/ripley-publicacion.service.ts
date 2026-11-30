@@ -5,7 +5,8 @@ import { RipleyApiService } from './ripley-api.service';
 import { RipleyCatalogoService } from './ripley-catalogo.service';
 import { RipleyMarcasService } from './ripley-marcas.service';
 import { skuPermitidoParaRipley } from './ripley-oferta';
-import { armarCsv, columnasDeAtributos, decidirReenvio, EnvioARipley, filaDeRipley, MAX_NOMBRE, ProductoParaRipley, SituacionDeEnvio, validarProductoParaRipley } from './ripley-publicacion';
+import { armarCsv, columnasDeAtributos, decidirReenvio, EnvioARipley, filaDeRipley, MAX_NOMBRE, ProductoParaRipley, resumenParaSku, SituacionDeEnvio, validarProductoParaRipley } from './ripley-publicacion';
+import { MARCA_GENERICA } from './ripley-marcas';
 import { ajustarAUnaLista } from '../../ai/ripley-atributos';
 import { unirAjustes, valorConAjuste } from '../../products/ajustes-de-canal';
 import { EjeSynkro, InfoVariantesDeCategoria, revisarCompatibilidad } from '../../products/compatibilidad-variantes';
@@ -34,6 +35,21 @@ export function descripcionParaRipley(attrs: Record<string, any>, p: any): strin
 }
 /** Espera entre reintentos al consultar si un SKU ya existe en Ripley (su límite de peticiones es bajo). */
 const LIMITE_ESPERA_MS = process.env.NODE_ENV === 'test' ? 1 : 1200;
+/** Respiro entre productos al armar un envío de muchos, para no chocar con el límite de consultas de Ripley. */
+const PAUSA_ENTRE_PRODUCTOS_MS = process.env.NODE_ENV === 'test' ? 0 : 400;
+/** Líneas del reporte de errores que se leen: un envío de una carga masiva puede traer muchas. */
+const LINEAS_DE_ERROR = 200;
+
+/** Cómo terminó el envío de los productos de una carga masiva. */
+export interface ResultadoDeLoteARipley {
+    importId: string | number | null;
+    enviados: { id: string; sku: string }[];
+    rechazados: { id: string; sku: string; motivo: string }[];
+    /** No se enviaron por algo pasajero (límite de Ripley): se pueden volver a intentar más tarde. */
+    porReintentar: string[];
+    /** Enviados con la marca GENÉRICO porque la suya no está en el catálogo de Ripley. */
+    genericos: { id: string; sku: string; marca: string }[];
+}
 
 export interface VistaPreviaDeRipley {
     categoria: { id: string; ruta: string } | null;
@@ -48,6 +64,8 @@ export interface VistaPreviaDeRipley {
     /** Problemas generales (sin categoría, demasiados productos…). */
     errores: string[];
     puedeEnviar: boolean;
+    /** Productos que saldrían como GENÉRICO porque su marca no está en el catálogo (solo si se pidió esa sustitución). */
+    genericos?: { sku: string; marca: string }[];
     envioEncendido: boolean;
     skusNoPermitidos: string[];
     columnas: number;
@@ -77,18 +95,26 @@ export class RipleyPublicacionService {
 
     /** Lo que se enviaría, con sus problemas y el CSV. NO envía nada ni escribe en ningún sitio. */
     async vistaPrevia(scope: SyncScope, productId: string, opciones: { alGrupo?: boolean } = {}): Promise<VistaPreviaDeRipley> {
+        return (await this.armar(scope, productId, opciones)).vista;
+    }
+
+    private async armar(scope: SyncScope, productId: string, opciones: { alGrupo?: boolean; marcaGenericaSiNoVale?: boolean; connectionId?: string }): Promise<{ vista: VistaPreviaDeRipley; filas: Record<string, string>[]; atributos: string[]; familia: any[] }> {
+        const genericos: { sku: string; marca: string }[] = [];
+        // Sin la lista de marcas cargada todo parecería «no válido»: ahí no se sustituye ninguna.
+        const puedeSustituir = !!opciones.marcaGenericaSiNoVale && ((await this.marcas.todas?.())?.length ?? 1) > 0;
         const base = { categoria: null, publicaComo: 'sola' as const, avisosDeVariantes: [] as string[], productos: [], yaEnRipley: [] as VistaPreviaDeRipley['yaEnRipley'], sinComprobar: [] as string[], puedeEnviar: false, envioEncendido: publicacionEncendida(), skusNoPermitidos: [] as string[], columnas: 0, csv: '', bloqueo: null };
         const familia: any[] = opciones.alGrupo ? await this.sync.familiaDe(scope, productId) : [await this.sync.findScopedProduct(scope, productId)];
         const grupo = familia.length > 1 ? (familia[0] as any).group ?? null : null;
 
-        if (familia.length > MAX_PRODUCTOS_POR_ENVIO) return { ...base, errores: [`Un envío admite hasta ${MAX_PRODUCTOS_POR_ENVIO} productos y este tiene ${familia.length}.`] };
+        const sinFilas = (vista: VistaPreviaDeRipley) => ({ vista, filas: [], atributos: [], familia });
+        if (familia.length > MAX_PRODUCTOS_POR_ENVIO) return sinFilas({ ...base, errores: [`Un envío admite hasta ${MAX_PRODUCTOS_POR_ENVIO} productos y este tiene ${familia.length}.`] });
         const ids = familia.map((p) => (p.marketplaceIds as any)?.ripley_category_id).find((x) => String(x ?? '').trim());
-        if (!ids) return { ...base, errores: ['El producto no tiene categoría de Ripley: usa «Preparar para Ripley» y elige una.'] };
+        if (!ids) return sinFilas({ ...base, errores: ['El producto no tiene categoría de Ripley: usa «Preparar para Ripley» y elige una.'] });
         const categoryId = String(ids);
 
         let campos;
         try { campos = await this.catalogo.campos(categoryId); }
-        catch { return { ...base, errores: [`La categoría ${categoryId} no está en el catálogo de Ripley importado.`] }; }
+        catch { return sinFilas({ ...base, errores: [`La categoría ${categoryId} no está en el catálogo de Ripley importado.`] }); }
         const ruta = campos.path;
         const camposValidacion = campos.campos.map((c) => ({ name: c.name, label: c.label, required: c.required, isVariant: c.isVariant }));
 
@@ -113,7 +139,7 @@ export class RipleyPublicacionService {
         // El código del grupo viaja a Ripley como variant_id: si es el SKU de OTRO producto de la tienda, Ripley los mezclaría en una sola ficha.
         if (grupo && publicaComo === 'una' && String(grupo.parentSku ?? '').trim()) {
             const ajeno = await this.sync.productoAjenoConSku?.(scope, String(grupo.parentSku), familia.map((p) => p.id));
-            if (ajeno) return { ...base, categoria: { id: categoryId, ruta }, errores: [`El código del grupo de variantes («${grupo.parentSku}») es el SKU de otro producto de la tienda («${ajeno.name}»). Ripley los mezclaría en una sola ficha. Cambia el código del grupo antes de enviarlo.`] };
+            if (ajeno) return sinFilas({ ...base, categoria: { id: categoryId, ruta }, errores: [`El código del grupo de variantes («${grupo.parentSku}») es el SKU de otro producto de la tienda («${ajeno.name}»). Ripley los mezclaría en una sola ficha. Cambia el código del grupo antes de enviarlo.`] });
         }
 
         const productos: VistaPreviaDeRipley['productos'] = [];
@@ -139,7 +165,11 @@ export class RipleyPublicacionService {
                 ? (tituloDeVariante(baseNombre, etiquetaDe(p.variantValues ?? {}, ejes as any), ejes.flatMap((e) => e.values), MAX_NOMBRE) ?? baseNombre)
                 : baseNombre;
             const marcaEscrita = String(attrs.ripley?.brand ?? attrs.brand ?? 'GENÉRICO').trim();
-            const marca = await this.marcas.revisar(marcaEscrita);
+            let marca = await this.marcas.revisar(marcaEscrita);
+            if (!marca.valida && puedeSustituir) {
+                genericos.push({ sku: p.sku, marca: marcaEscrita });
+                marca = { ...marca, valida: true, canonica: MARCA_GENERICA };
+            }
             const imagenes = [...(p.images ?? [])].sort((a: any, b: any) => (a.order ?? 0) - (b.order ?? 0)).map((i: any) => i.url).filter(Boolean);
             const num = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
 
@@ -169,11 +199,12 @@ export class RipleyPublicacionService {
         // la función tomaría por defecto la lista del envío de stock (RIPLEY_PUSH_SKUS, que puede ser «*») y abriría la publicación a todos.
         const skusNoPermitidos = familia.map((p) => p.sku).filter((sku) => !skuPermitidoParaRipley(sku, process.env.RIPLEY_PUBLISH_SKUS ?? ''));
         // ¿Alguno de estos SKU ya existe en Ripley? Entonces el envío actualizaría esa ficha (no crearía una nueva): se avisa antes.
-        const { yaEnRipley, sinComprobar } = await this.yaEnRipley(scope, familia.map((p) => p.sku));
+        const { yaEnRipley, sinComprobar } = await this.yaEnRipley(scope, familia.map((p) => p.sku), opciones.connectionId);
         for (const e of yaEnRipley) {
             productos.find((x) => x.sku === e.sku)?.avisos.push(`Este SKU ya está en Ripley (oferta ${e.offerId ?? '—'}${e.titulo ? ` · «${e.titulo}»` : ''}): enviarlo actualizaría esa ficha en vez de crear una nueva.`);
         }
-        return {
+        const vista: VistaPreviaDeRipley = {
+            genericos,
             categoria: { id: categoryId, ruta },
             publicaComo: grupo ? publicaComo : 'sola',
             avisosDeVariantes,
@@ -188,15 +219,16 @@ export class RipleyPublicacionService {
             csv,
             bloqueo: await this.bloqueoDe(scope, familia),
         };
+        return { vista, filas, atributos: atributosDeColumna, familia };
     }
 
     /**
      * SKU de la lista que ya existen como oferta en Ripley. Solo consulta. «No existe» solo se afirma cuando Ripley lo dice
      * expresamente; cualquier otro fallo (límite de peticiones, red caída) deja el SKU en `sinComprobar`, nunca como «libre».
      */
-    async yaEnRipley(scope: SyncScope, skus: string[]): Promise<{ yaEnRipley: VistaPreviaDeRipley['yaEnRipley']; sinComprobar: string[] }> {
+    async yaEnRipley(scope: SyncScope, skus: string[], connectionId?: string): Promise<{ yaEnRipley: VistaPreviaDeRipley['yaEnRipley']; sinComprobar: string[] }> {
         let auth;
-        try { auth = this.ecommerce.authOf(await this.sync.resolveConnection(scope.storeId, 'ripley')); } catch { return { yaEnRipley: [], sinComprobar: [...skus] }; }
+        try { auth = this.ecommerce.authOf(await this.sync.resolveConnection(scope.storeId, 'ripley', connectionId)); } catch { return { yaEnRipley: [], sinComprobar: [...skus] }; }
         const esperar = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
         const yaEnRipley: VistaPreviaDeRipley['yaEnRipley'] = [];
         const sinComprobar: string[] = [];
@@ -229,7 +261,8 @@ export class RipleyPublicacionService {
                 // Se pregunta a Ripley cómo va ESE envío; si no responde, se decide con la hora del envío.
                 estados.set(clave, await this.estado(scope, String(envio.importId), envio.productImportId ? String(envio.productImportId) : undefined).catch(() => null));
             }
-            const d = decidirReenvio(envio, estados.get(clave) ?? null);
+            // Un envío puede llevar muchos productos: los errores de otros no liberan (ni bloquean) a este.
+            const d = decidirReenvio(envio, resumenParaSku(estados.get(clave) ?? null, p.sku));
             if (d.bloqueado) return { situacion: d.situacion, motivo: d.motivo!, importId: envio.importId, productImportId: envio.productImportId };
         }
         return null;
@@ -304,14 +337,87 @@ export class RipleyPublicacionService {
         return { ...r, enviados: vista.productos.map((p) => p.sku), publicaComo: vista.publicaComo };
     }
 
+    /**
+     * ENVÍA en UN solo archivo los productos de una carga masiva (Ripley admite un envío de productos cada 15 minutos por tienda,
+     * así que de a uno no se puede). Cada producto, o grupo de variantes, pasa las mismas comprobaciones que al publicarlo a mano;
+     * el que no las pasa se queda fuera con su motivo y los demás salen. La carga masiva en un canal es la confirmación.
+     */
+    async publicarLote(scope: SyncScope, productIds: string[], connectionId: string): Promise<ResultadoDeLoteARipley> {
+        const r: ResultadoDeLoteARipley = { importId: null, enviados: [], rechazados: [], porReintentar: [], genericos: [] };
+        const pedidos = [...new Set(productIds)];
+        const vistos = new Set<string>();
+        const aceptadas: { familia: any[]; filas: Record<string, string>[]; atributos: string[]; genericos: { sku: string; marca: string }[] }[] = [];
+        const cerrados: string[] = [];
+        const soltar = () => cerrados.forEach((s) => this.enVuelo.delete(s));
+        try {
+            for (const id of pedidos) {
+                if (vistos.has(id)) continue;
+                let familia: any[];
+                try { familia = await this.sync.familiaDe(scope, id); }
+                catch (error: any) { r.rechazados.push({ id, sku: '', motivo: String(error?.message ?? 'no se encontró el producto') }); continue; }
+                familia.forEach((p) => vistos.add(p.id));
+                const rechazar = (motivo: (p: any) => string) => familia.forEach((p) => r.rechazados.push({ id: p.id, sku: p.sku, motivo: motivo(p) }));
+
+                if (!publicacionEncendida()) { rechazar(() => 'La publicación en Ripley está apagada en el servidor.'); continue; }
+                // Si estos SKU ya se están enviando ahora mismo, se miran después.
+                if (familia.some((p) => this.enVuelo.has(p.sku))) { r.porReintentar.push(...familia.map((p) => p.id)); continue; }
+                familia.forEach((p) => { this.enVuelo.add(p.sku); cerrados.push(p.sku); });
+
+                let armado;
+                try { armado = await this.armar(scope, familia[0].id, { alGrupo: familia.length > 1, marcaGenericaSiNoVale: true, connectionId }); }
+                catch (error: any) { rechazar(() => String(error?.message ?? 'no se pudo preparar el envío')); continue; }
+                const { vista } = armado;
+                if (vista.errores.length) { rechazar(() => vista.errores.join(' ')); continue; }
+                if (vista.skusNoPermitidos.length) { rechazar(() => `SKU fuera de la lista de publicación permitida (RIPLEY_PUBLISH_SKUS): ${vista.skusNoPermitidos.join(', ')}.`); continue; }
+                if (vista.bloqueo) { rechazar(() => vista.bloqueo!.motivo); continue; }
+                if (vista.sinComprobar.length) { r.porReintentar.push(...familia.map((p) => p.id)); continue; }
+                // Nunca se pisa una ficha que ya está en Ripley sin que una persona lo confirme.
+                if (vista.yaEnRipley.length) { rechazar(() => `Ya existe en Ripley (${vista.yaEnRipley.map((e) => e.sku).join(', ')}): no se envió para no pisar esa ficha. Si quieres actualizarla, publícala desde el producto.`); continue; }
+                if (!vista.puedeEnviar) {
+                    rechazar((p) => vista.productos.find((x) => x.sku === p.sku)?.errores.join(' ') || 'Otra variante del mismo producto tiene datos por corregir.');
+                    continue;
+                }
+                aceptadas.push({ familia, filas: armado.filas, atributos: armado.atributos, genericos: vista.genericos ?? [] });
+                if (PAUSA_ENTRE_PRODUCTOS_MS) await new Promise((ok) => setTimeout(ok, PAUSA_ENTRE_PRODUCTOS_MS));
+            }
+            if (!aceptadas.length) return r;
+
+            // Un solo archivo: las columnas de atributos son las de todas las categorías juntas; cada fila llena las suyas.
+            const productos = aceptadas.flatMap((a) => a.familia);
+            const { csv } = armarCsv(aceptadas.flatMap((a) => a.filas), [...new Set(aceptadas.flatMap((a) => a.atributos))]);
+            let envio;
+            let conexion;
+            try {
+                conexion = await this.sync.resolveConnection(scope.storeId, 'ripley', connectionId);
+                envio = await this.ripley.importarProductosYOfertas(this.ecommerce.authOf(conexion), csv);
+            } catch (error: any) {
+                const motivo = String(error?.response?.message ?? error?.message ?? 'error desconocido');
+                // «Limitó las peticiones»: Ripley no aceptó nada, se puede volver a mandar sin riesgo de duplicar.
+                if (/limit[oó] las peticiones/i.test(motivo)) r.porReintentar.push(...productos.map((p) => p.id));
+                else productos.forEach((p) => r.rechazados.push({ id: p.id, sku: p.sku, motivo: `Ripley no recibió el envío: ${motivo}` }));
+                return r;
+            }
+            r.importId = envio.importId;
+            await this.anotarEnvio(productos, { importId: envio.importId, productImportId: envio.productImportId, enviadoEn: new Date().toISOString() });
+            try { await this.sync.registrarEnvioARipley(productos.map((p) => p.id), conexion.id); } catch (error: any) { this.logger.warn(`No se pudo registrar el envío a Ripley en la lista de publicaciones: ${error?.message}`); }
+            r.enviados = productos.map((p) => ({ id: p.id, sku: p.sku }));
+            const idDe = new Map(productos.map((p) => [p.sku, p.id]));
+            r.genericos = aceptadas.flatMap((a) => a.genericos).map((g) => ({ ...g, id: idDe.get(g.sku)! }));
+            this.logger.log(`Ripley: carga masiva, ${r.enviados.length} producto(s) en un envío → importación ${envio.importId}.`);
+            return r;
+        } finally {
+            soltar();
+        }
+    }
+
     /** Cómo va lo enviado: la importación de ofertas (OF02) y la de productos (P42), con los errores si los hay. Solo consulta. */
     async estado(scope: SyncScope, importId: string, productImportId?: string, connectionId?: string) {
         const auth = this.ecommerce.authOf(await this.sync.resolveConnection(scope.storeId, 'ripley', connectionId));
         const ofertas = await this.ripley.estadoDeImportacion(auth, importId);
         const productos = productImportId ? await this.ripley.estadoDeProductos(auth, productImportId).catch(() => null) : null;
-        const erroresDeOfertas = Number(ofertas?.lines_in_error) > 0 || ofertas?.status === 'FAILED' ? await this.ripley.reporteDeErrores(auth, 'ofertas', importId) : [];
+        const erroresDeOfertas = Number(ofertas?.lines_in_error) > 0 || ofertas?.status === 'FAILED' ? await this.ripley.reporteDeErrores(auth, 'ofertas', importId, LINEAS_DE_ERROR) : [];
         const erroresDeProductos = productos && (Number(productos?.lines_in_error ?? productos?.transform_lines_in_error) > 0 || productos?.has_transformation_error_report === true)
-            ? await this.ripley.reporteDeErrores(auth, 'productos', productImportId!) : [];
+            ? await this.ripley.reporteDeErrores(auth, 'productos', productImportId!, LINEAS_DE_ERROR) : [];
         const terminado = (s?: string) => ['COMPLETE', 'FAILED', 'CANCELLED'].includes(String(s ?? '').toUpperCase());
         const enCurso = !terminado(ofertas?.status) || (productos ? !terminado(productos?.import_status ?? productos?.status) : false);
         const hayErrores = erroresDeOfertas.length > 0 || erroresDeProductos.length > 0 || String(ofertas?.status).toUpperCase() === 'FAILED';

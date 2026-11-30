@@ -1,5 +1,6 @@
-import { Processor, WorkerHost } from '@nestjs/bullmq';
-import { Job } from 'bullmq';
+import { InjectQueue, Processor, WorkerHost } from '@nestjs/bullmq';
+import { Job, Queue } from 'bullmq';
+import { RipleyPublicacionService } from '../sync/ripley/ripley-publicacion.service';
 import { AiService } from '../ai/ai.service';
 import { ProductsService } from '../products/products.service';
 import { SyncService } from '../sync/sync.service';
@@ -14,6 +15,11 @@ import { CategoriaUnicaDeLote, TurnoDeCategoria } from './categoria-unica-de-lot
 import { categoriasElegidas } from '../ai/categorias-elegidas';
 import { ProductGroupsService } from '../products/product-groups.service';
 
+/** Ripley admite un envío de productos cada 15 minutos por tienda: se espera un poco más antes del siguiente. */
+export const ESPERA_ENTRE_ENVIOS_A_RIPLEY_MS = 16 * 60_000;
+export const MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY = 100;
+export const MAX_REINTENTOS_DE_RIPLEY = 4;
+
 @Processor('generate-listings-queue', { concurrency: CONCURRENCIA_IA })
 export class AiProcessor extends WorkerHost {
     constructor(
@@ -27,6 +33,8 @@ export class AiProcessor extends WorkerHost {
         @Optional() private readonly categoriaUnica?: CategoriaUnicaDeLote,
         // Productos con variantes de la carga masiva (un trabajo por grupo).
         @Optional() private readonly grupos?: ProductGroupsService,
+        @Optional() private readonly ripley?: RipleyPublicacionService,
+        @Optional() @InjectQueue('generate-listings-queue') private readonly cola?: Queue,
     ) {
         super();
         console.log(`[AiProcessor] Productos procesados a la vez: ${CONCURRENCIA_IA} (AI_QUEUE_CONCURRENCY)`);
@@ -39,6 +47,12 @@ export class AiProcessor extends WorkerHost {
             await this.enviarAFalabella(job.data.batchId, productIds ?? [], { userId, storeId }, leerCuentasElegidas(cuentas));
             return { status: 'completed', enviados: (productIds ?? []).length };
         }
+        if (job.name === 'repartir-ripley') {
+            const { userId, storeId, productIds, cuentas, batchId } = job.data;
+            await this.encolarRipley(batchId, productIds ?? [], { userId, storeId }, leerCuentasElegidas(cuentas));
+            return { status: 'completed' };
+        }
+        if (job.name === 'enviar-ripley') return this.enviarARipley(job.data);
         if (job.name === 'process-group') return this.procesarGrupo(job);
         console.log(`[AiProcessor] Processing job ${job.id} for product: ${job.data.productName}`);
 
@@ -120,6 +134,7 @@ export class AiProcessor extends WorkerHost {
                 const terminado = await this.batchNotification.trackAndNotify(batchMeta, true);
                 if (terminado) await this.bulkBatch.cerrar(batchMeta.batchId);
                 if (terminado) await this.publicarFalabellaDelLote(batchMeta.batchId, publishTo, { userId, storeId }, cuentas);
+                if (terminado) await this.publicarRipleyDelLote(batchMeta.batchId, publishTo, { userId, storeId }, cuentas);
             }
 
             return { status: 'completed', productId: updatedProduct.id };
@@ -135,6 +150,7 @@ export class AiProcessor extends WorkerHost {
                 const terminado = await this.batchNotification.trackAndNotify(batchMeta, false);
                 if (terminado) await this.bulkBatch.cerrar(batchMeta.batchId);
                 if (terminado) await this.publicarFalabellaDelLote(batchMeta.batchId, publishTo, { userId, storeId }, cuentas);
+                if (terminado) await this.publicarRipleyDelLote(batchMeta.batchId, publishTo, { userId, storeId }, cuentas);
             }
 
             throw new InternalServerErrorException('Error processing AI background job');
@@ -189,6 +205,7 @@ export class AiProcessor extends WorkerHost {
                 const terminado = await this.batchNotification.trackAndNotify(batchMeta, true, skus.length);
                 if (terminado) await this.bulkBatch.cerrar(batchMeta.batchId);
                 if (terminado) await this.publicarFalabellaDelLote(batchMeta.batchId, publishTo, scope, cuentas);
+                if (terminado) await this.publicarRipleyDelLote(batchMeta.batchId, publishTo, scope, cuentas);
             }
             return { status: 'completed', groupId: grupoId, variantes: vista.variants.length };
         } catch (error) {
@@ -199,6 +216,7 @@ export class AiProcessor extends WorkerHost {
                 const terminado = await this.batchNotification.trackAndNotify(batchMeta, false, skus.length);
                 if (terminado) await this.bulkBatch.cerrar(batchMeta.batchId);
                 if (terminado) await this.publicarFalabellaDelLote(batchMeta.batchId, publishTo, scope, cuentas);
+                if (terminado) await this.publicarRipleyDelLote(batchMeta.batchId, publishTo, scope, cuentas);
             }
             throw new InternalServerErrorException('Error processing AI background job');
         }
@@ -217,6 +235,11 @@ export class AiProcessor extends WorkerHost {
                     for (const id of ids) await this.bulkBatch.falabellaPendiente(batchId, id);
                     const tanda = tamanoDeTandaFalabella(process.env.FALABELLA_BATCH_SIZE);
                     if (tanda && esperando >= tanda) await this.enviarAFalabella(batchId, await this.batchNotification.takeDeferred(batchId, 'falabella', tanda), scope, elegidas);
+                    continue;
+                }
+                if (canal === 'ripley' && batchId) {
+                    await this.batchNotification.deferPublishFamilia(batchId, 'ripley', ids);
+                    await this.bulkBatch.ripleyPendiente(batchId, ids);
                     continue;
                 }
                 for (const connectionId of cuentasParaPublicar(await this.cuentasDe(scope.storeId, canal), elegidas[canal])) {
@@ -251,6 +274,12 @@ export class AiProcessor extends WorkerHost {
                     if (tanda && esperando >= tanda) await this.enviarAFalabella(batchId, await this.batchNotification.takeDeferred(batchId, 'falabella', tanda), scope, elegidas);
                     continue;
                 }
+                // Ripley: se anota y sale con los demás en un solo archivo cuando la carga termina.
+                if (canal === 'ripley' && batchId) {
+                    await this.batchNotification.deferPublish(batchId, 'ripley', productId);
+                    await this.bulkBatch.ripleyPendiente(batchId, [productId]);
+                    continue;
+                }
                 for (const connectionId of cuentasParaPublicar(await this.cuentasDe(scope.storeId, canal), elegidas[canal])) {
                     await this.syncService.enqueuePublish({ userId: scope.userId, storeId: scope.storeId }, productId, [canal], { [canal]: connectionId });
                 }
@@ -269,6 +298,60 @@ export class AiProcessor extends WorkerHost {
         const deRedis = await this.batchNotification.takeDeferred(batchId, 'falabella');
         const deLaBase = await this.bulkBatch.pendientesDeFalabella(batchId);
         await this.enviarAFalabella(batchId, [...new Set([...deRedis, ...deLaBase])], scope, elegidas);
+    }
+
+    private async publicarRipleyDelLote(batchId: string, canales: string[], scope: { userId: string; storeId?: string }, elegidas: CuentasElegidas = {}) {
+        if (!scope.storeId || !canales.includes('ripley')) return;
+        try {
+            const deRedis = await this.batchNotification.takeDeferred(batchId, 'ripley');
+            const deLaBase = await this.bulkBatch.pendientesDeRipley(batchId);
+            await this.encolarRipley(batchId, [...new Set([...deRedis, ...deLaBase])], scope, elegidas);
+        } catch (error: any) {
+            console.warn(`[AiProcessor] No se pudo encolar el lote ${batchId} para Ripley: ${error?.message}`);
+        }
+    }
+
+    /** Un trabajo por cuenta y por archivo; si no caben en uno, los siguientes salen separados por el límite de Ripley. */
+    private async encolarRipley(batchId: string, ids: string[], scope: { userId: string; storeId?: string }, elegidas: CuentasElegidas = {}) {
+        if (!scope.storeId || !ids.length || !this.cola) return;
+        const cuentas = cuentasParaPublicar(await this.cuentasDe(scope.storeId, 'ripley'), elegidas['ripley']);
+        for (const connectionId of cuentas) {
+            for (let i = 0; i < ids.length; i += MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY) {
+                await this.cola.add('enviar-ripley', {
+                    batchId, userId: scope.userId, storeId: scope.storeId, connectionId, productIds: ids.slice(i, i + MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY), intento: 0,
+                }, { delay: (i / MAX_PRODUCTOS_POR_ARCHIVO_DE_RIPLEY) * ESPERA_ENTRE_ENVIOS_A_RIPLEY_MS, attempts: 1, removeOnComplete: true });
+            }
+        }
+    }
+
+    private async enviarARipley(d: { batchId: string; userId: string; storeId: string; connectionId: string; productIds: string[]; intento?: number }) {
+        if (!this.ripley) return { status: 'omitido' };
+        const r = await this.ripley.publicarLote({ userId: d.userId, storeId: d.storeId }, d.productIds, d.connectionId);
+        const intento = Number(d.intento ?? 0);
+        if (r.porReintentar.length) {
+            if (intento < MAX_REINTENTOS_DE_RIPLEY && this.cola) {
+                await this.cola.add('enviar-ripley', { ...d, productIds: r.porReintentar, intento: intento + 1 }, { delay: ESPERA_ENTRE_ENVIOS_A_RIPLEY_MS, attempts: 1, removeOnComplete: true });
+            } else {
+                r.rechazados.push(...r.porReintentar.map((id) => ({ id, sku: '', motivo: 'Ripley siguió limitando las peticiones: publícalo desde el producto más tarde.' })));
+                r.porReintentar = [];
+            }
+        }
+        await this.bulkBatch.ripleyResultado(d.batchId, r);
+        console.log(`[AiProcessor] Lote ${d.batchId} → Ripley: ${r.enviados.length} enviados, ${r.rechazados.length} rechazados, ${r.porReintentar.length} por reintentar.`);
+        await this.avisarDeRipley(d.userId, r);
+        return { status: 'completed', importId: r.importId, enviados: r.enviados.length };
+    }
+
+    /** Un solo aviso por envío, con lo que salió, lo que no y lo que se cambió a GENÉRICO. */
+    private async avisarDeRipley(userId: string, r: Awaited<ReturnType<RipleyPublicacionService['publicarLote']>>) {
+        const primero = r.enviados[0] ?? r.rechazados[0];
+        if (!primero) return;
+        const partes = [
+            r.enviados.length ? `${r.enviados.length} producto(s) enviados (importación ${r.importId}); Ripley los revisa antes de mostrarlos.` : '',
+            r.genericos.length ? `${r.genericos.length} salieron como GENÉRICO: ${r.genericos.slice(0, 5).map((g) => `${g.sku} («${g.marca}»)`).join(', ')}${r.genericos.length > 5 ? '…' : ''}.` : '',
+            r.rechazados.length ? `${r.rechazados.length} no se enviaron. ${r.rechazados.slice(0, 2).map((x) => `${x.sku}: ${x.motivo}`).join(' · ')} El detalle está en IA Productos → Cargas masivas.` : '',
+        ];
+        await this.syncService.avisarEnvioARipley(userId, primero.id, { ok: r.enviados.length > 0 && !r.rechazados.length, texto: partes.filter(Boolean).join(' '), sku: primero.sku }).catch(() => undefined);
     }
 
     /** Deja listos para Falabella los productos de una tanda y la envía; cada producto queda anotado como enviado o rechazado. */

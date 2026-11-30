@@ -1,6 +1,6 @@
 import * as ExcelJS from 'exceljs';
 
-const NOMBRE_DE_CANAL: Record<string, string> = { falabella: 'Falabella', mercadolibre: 'Mercado Libre', woocommerce: 'WooCommerce' };
+const NOMBRE_DE_CANAL: Record<string, string> = { falabella: 'Falabella', mercadolibre: 'Mercado Libre', woocommerce: 'WooCommerce', ripley: 'Ripley' };
 
 /** Todas las combinaciones no vacías de los canales conectados: la lista desplegable de Excel no admite varias selecciones. */
 export function combinacionesDeCanales(canales: string[]): string[] {
@@ -100,6 +100,7 @@ export async function plantillaDeProductos(tienda: string, canalesConectados: st
         '       La primera foto es la principal. Máximo 8 por producto.',
         'nombre y descripcion: opcionales. Si faltan, la IA los arma a partir de las fotos.',
         'canales: elige de la lista. Si la dejas vacía se usan los canales marcados en pantalla al subir el archivo (o todos los conectados, si no marcaste ninguno).',
+        ...(canalesConectados.includes('ripley') ? ['ripley: los productos salen todos juntos al terminar la carga. Una marca que no esté en el catálogo de Ripley sale como GENÉRICO (se avisa). El precio con descuento no se envía en la primera publicación.'] : []),
         'precio_descuento: opcional. Debe ser menor que el precio. Se envía a Falabella como precio con descuento.',
         'descuento_hasta: obligatoria si hay precio_descuento: fecha de fin del descuento, AAAA-MM-DD (por ejemplo 2026-12-31). Falabella no acepta un descuento sin fechas.',
         'descuento_desde: opcional, AAAA-MM-DD. Si la dejas vacía, el descuento empieza el día de la carga.',

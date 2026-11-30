@@ -196,11 +196,27 @@ export function motivosDelReporte(csv: string, max = 10): string[] {
     const iMensaje = cab.includes('error-message') ? cab.indexOf('error-message') : cab.indexOf('errors');
     const iLinea = cab.includes('error-line') ? cab.indexOf('error-line') : cab.indexOf('line number');
     if (iMensaje < 0) return [];
+    // El reporte repite la fila rechazada: si trae el SKU se anota, para saber a qué producto de un envío con varios le pasó.
+    const iSku = ['sku_seller', 'sku', 'shop-sku', 'offer-sku'].map((c) => cab.indexOf(c)).find((i) => i >= 0) ?? -1;
     return filas.slice(1)
-        .map((f) => ({ linea: iLinea >= 0 ? f[iLinea] : '', mensaje: String(f[iMensaje] ?? '').trim() }))
+        .map((f) => ({ linea: iLinea >= 0 ? f[iLinea] : '', sku: iSku >= 0 ? String(f[iSku] ?? '').trim() : '', mensaje: String(f[iMensaje] ?? '').trim() }))
         .filter((x) => x.mensaje)
         .slice(0, max)
-        .map((x) => (x.linea ? `Línea ${x.linea}: ${x.mensaje}` : x.mensaje).slice(0, 400));
+        .map((x) => `${x.linea ? `Línea ${x.linea}` : ''}${x.sku ? ` (SKU ${x.sku})` : ''}${x.linea || x.sku ? ': ' : ''}${x.mensaje}`.trim().slice(0, 400));
+}
+
+/**
+ * Cómo terminó UN producto dentro de un envío que puede llevar varios: si todos los errores dicen de qué SKU son y ninguno es el
+ * suyo, el suyo salió bien. Si no se puede saber de quién son, se le atribuyen (para no darlo por bueno sin serlo).
+ */
+export function resumenParaSku(
+    estado: { resumen: 'en-curso' | 'listo' | 'con-errores'; errores?: { ofertas?: string[]; productos?: string[] } } | null,
+    sku: string,
+): { resumen: 'en-curso' | 'listo' | 'con-errores' } | null {
+    if (!estado || estado.resumen !== 'con-errores') return estado;
+    const lineas = [...(estado.errores?.productos ?? []), ...(estado.errores?.ofertas ?? [])];
+    const todasConSku = lineas.length > 0 && lineas.every((l) => l.includes('(SKU '));
+    return todasConSku && !lineas.some((l) => l.includes(`(SKU ${sku})`)) ? { resumen: 'listo' } : estado;
 }
 
 /** El CSV completo: encabezado con los códigos de la plantilla, separador «;», UTF-8. Cada fila usa las mismas columnas. */

@@ -14,7 +14,7 @@ function construir(paraReintentar: any) {
 }
 
 const req = { user: { id: 'u1' } };
-const base = { storeId: 's1', puedeReintentarse: true, fallidos: [], falabellaPendientes: [], payloadBase: { cuentas: { falabella: ['c1'] } } };
+const base = { storeId: 's1', puedeReintentarse: true, fallidos: [], falabellaPendientes: [], ripleyPendientes: [], payloadBase: { cuentas: { falabella: ['c1'] } } };
 
 describe('reintentar una carga masiva', () => {
     it('una carga que no existe o es de otro usuario da 404', async () => {

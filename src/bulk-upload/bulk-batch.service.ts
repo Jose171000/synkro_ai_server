@@ -16,6 +16,7 @@ export interface ResumenDeLote {
     /** Cómo va el envío a Falabella (solo productos que van a ese canal). */
     falabella: { pendientes: number; enviados: number; rechazados: number };
     falabellaRechazados: { sku: string; error: string }[];
+    ripley: { pendientes: number; enviados: number; rechazados: number };
     /** Fallidos que ya se volvieron a mandar en otro lote. */
     reintentados: number;
 }
@@ -27,6 +28,8 @@ export interface ParaReintentar {
     fallidos: { sku: string; payload: Record<string, any> }[];
     /** Productos ya creados que quedaron sin enviarse a Falabella. */
     falabellaPendientes: string[];
+    /** Productos ya creados que quedaron sin enviarse a Ripley. */
+    ripleyPendientes: string[];
     /** Datos del trabajo original (canales, cuentas, usuario) para reenviar a Falabella. */
     payloadBase: Record<string, any> | null;
     archivo?: string | null;
@@ -47,6 +50,7 @@ export interface CargaDelHistorial {
     /** Filas del Excel que no llegaron a la cola, con su motivo. */
     rechazadas: string[];
     falabella: { pendientes: number; enviados: number; rechazados: number };
+    ripley: { pendientes: number; enviados: number; rechazados: number };
     sePuedeReintentar: boolean;
 }
 
@@ -57,6 +61,8 @@ export interface ProductoDeCarga {
     productId: string | null;
     falabella: string | null;
     falabellaError: string | null;
+    ripley: string | null;
+    ripleyError: string | null;
 }
 
 /** Lo que sigue «pendiente» en una carga más vieja que esto ya no se considera en cola. */
@@ -147,6 +153,29 @@ export class BulkBatchService {
         return (filas ?? []).map((f) => f.productId).filter((id): id is string => !!id);
     }
 
+    /** Los productos quedaron esperando el envío a Ripley del final de la carga. */
+    async ripleyPendiente(batchId: string, productIds: string[]): Promise<void> {
+        await this.seguro('anotar el producto pendiente de Ripley', async () => {
+            if (productIds.length) await this.items.update({ batchId, productId: In(productIds) }, { ripleyStatus: 'pendiente', ripleyError: null });
+        });
+    }
+
+    /** Resultado de un envío a Ripley. Lo que queda por reintentar sigue «pendiente». */
+    async ripleyResultado(batchId: string, r: { enviados: { id: string }[]; rechazados: { id: string; motivo: string }[]; genericos?: { id: string; marca: string }[] }): Promise<void> {
+        await this.seguro('anotar el resultado del envío a Ripley', async () => {
+            if (r.enviados.length) await this.items.update({ batchId, productId: In(r.enviados.map((e) => e.id)) }, { ripleyStatus: 'enviado', ripleyError: null });
+            for (const g of r.genericos ?? []) {
+                await this.items.update({ batchId, productId: g.id }, { ripleyError: `Salió como GENÉRICO: la marca «${g.marca}» no está en el catálogo de Ripley.`.slice(0, 500) });
+            }
+            for (const x of r.rechazados) await this.items.update({ batchId, productId: x.id }, { ripleyStatus: 'rechazado', ripleyError: x.motivo.slice(0, 500) });
+        });
+    }
+
+    async pendientesDeRipley(batchId: string): Promise<string[]> {
+        const filas = await this.seguro('leer los pendientes de Ripley', () => this.items.find({ where: { batchId, ripleyStatus: 'pendiente' }, select: ['productId'] }));
+        return (filas ?? []).map((f) => f.productId).filter((id): id is string => !!id);
+    }
+
     /** Cierra el lote (cuando Redis dice que llegó al total). */
     async cerrar(batchId: string): Promise<void> {
         await this.seguro('cerrar el lote', async () => {
@@ -158,7 +187,7 @@ export class BulkBatchService {
     async resumen(batchId: string, userId: string): Promise<ResumenDeLote | null> {
         const lote = await this.seguro('leer el lote', () => this.lotes.findOne({ where: { id: batchId } }));
         if (!lote || lote.userId !== userId) return null;
-        const items = (await this.seguro('leer los productos del lote', () => this.items.find({ where: { batchId }, select: ['sku', 'status', 'error', 'falabellaStatus', 'falabellaError'] }))) ?? [];
+        const items = (await this.seguro('leer los productos del lote', () => this.items.find({ where: { batchId }, select: ['sku', 'status', 'error', 'falabellaStatus', 'falabellaError', 'ripleyStatus'] }))) ?? [];
         const processed = items.filter((i) => i.status === 'listo').length;
         const fallidos = items.filter((i) => i.status === 'fallido').map((i) => ({ sku: i.sku, error: i.error ?? '' }));
         return {
@@ -174,6 +203,11 @@ export class BulkBatchService {
                 rechazados: items.filter((i) => i.falabellaStatus === 'rechazado').length,
             },
             falabellaRechazados: items.filter((i) => i.falabellaStatus === 'rechazado').map((i) => ({ sku: i.sku, error: i.falabellaError ?? '' })),
+            ripley: {
+                pendientes: items.filter((i) => i.ripleyStatus === 'pendiente').length,
+                enviados: items.filter((i) => i.ripleyStatus === 'enviado').length,
+                rechazados: items.filter((i) => i.ripleyStatus === 'rechazado').length,
+            },
             reintentados: items.filter((i) => i.status === 'reintentado').length,
         };
     }
@@ -189,6 +223,7 @@ export class BulkBatchService {
             puedeReintentarse: lote.status === 'done' || viejo,
             fallidos: items.filter((i) => i.status === 'fallido' && i.payload).map((i) => ({ sku: i.sku, payload: i.payload! })),
             falabellaPendientes: items.filter((i) => i.falabellaStatus === 'pendiente' && i.productId).map((i) => i.productId!),
+            ripleyPendientes: items.filter((i) => i.ripleyStatus === 'pendiente' && i.productId).map((i) => i.productId!),
             payloadBase: items.find((i) => i.payload)?.payload ?? null,
             archivo: lote.fileName ?? null,
         };
@@ -213,7 +248,7 @@ export class BulkBatchService {
     async historial(userId: string, storeId: string | undefined): Promise<CargaDelHistorial[]> {
         const lotes = await this.lotes.find({ where: { userId, ...(storeId ? { storeId } : {}) }, order: { createdAt: 'DESC' }, take: MAX_HISTORIAL });
         if (!lotes.length) return [];
-        const items = await this.items.find({ where: { batchId: In(lotes.map((l) => l.id)) }, select: ['batchId', 'status', 'falabellaStatus', 'updatedAt'] });
+        const items = await this.items.find({ where: { batchId: In(lotes.map((l) => l.id)) }, select: ['batchId', 'status', 'falabellaStatus', 'ripleyStatus', 'updatedAt'] });
         const porLote = new Map<string, BulkBatchItem[]>();
         for (const i of items) porLote.set(i.batchId, [...(porLote.get(i.batchId) ?? []), i]);
 
@@ -221,6 +256,7 @@ export class BulkBatchService {
             const suyos = porLote.get(lote.id) ?? [];
             const cuantos = (estado: BulkBatchItem['status']) => suyos.filter((i) => i.status === estado).length;
             const enFalabella = (estado: string) => suyos.filter((i) => i.falabellaStatus === estado).length;
+            const enRipley = (estado: string) => suyos.filter((i) => i.ripleyStatus === estado).length;
             const creados = cuantos('listo');
             const fallidos = cuantos('fallido');
             const reintentados = cuantos('reintentado');
@@ -245,7 +281,8 @@ export class BulkBatchService {
                 reintentados,
                 rechazadas: lote.rejected ?? [],
                 falabella: { pendientes: enFalabella('pendiente'), enviados: enFalabella('enviado'), rechazados: enFalabella('rechazado') },
-                sePuedeReintentar: (lote.status === 'done' || vieja) && (fallidos > 0 || (terminada && enFalabella('pendiente') > 0)),
+                ripley: { pendientes: enRipley('pendiente'), enviados: enRipley('enviado'), rechazados: enRipley('rechazado') },
+                sePuedeReintentar: (lote.status === 'done' || vieja) && (fallidos > 0 || (terminada && enFalabella('pendiente') + enRipley('pendiente') > 0)),
             };
         });
     }
@@ -254,8 +291,8 @@ export class BulkBatchService {
     async productosDeLaCarga(batchId: string, userId: string): Promise<ProductoDeCarga[] | null> {
         const lote = await this.lotes.findOne({ where: { id: batchId } });
         if (!lote || lote.userId !== userId) return null;
-        const items = await this.items.find({ where: { batchId }, select: ['sku', 'status', 'error', 'productId', 'falabellaStatus', 'falabellaError', 'createdAt'], order: { createdAt: 'ASC', sku: 'ASC' } });
-        return items.map((i) => ({ sku: i.sku, estado: i.status, error: i.error ?? null, productId: i.productId ?? null, falabella: i.falabellaStatus ?? null, falabellaError: i.falabellaError ?? null }));
+        const items = await this.items.find({ where: { batchId }, select: ['sku', 'status', 'error', 'productId', 'falabellaStatus', 'falabellaError', 'ripleyStatus', 'ripleyError', 'createdAt'], order: { createdAt: 'ASC', sku: 'ASC' } });
+        return items.map((i) => ({ sku: i.sku, estado: i.status, error: i.error ?? null, productId: i.productId ?? null, falabella: i.falabellaStatus ?? null, falabellaError: i.falabellaError ?? null, ripley: i.ripleyStatus ?? null, ripleyError: i.ripleyError ?? null }));
     }
 
     /** Anota que estos productos fallidos ya salieron en otro lote, para no reintentarlos dos veces. */

@@ -1,4 +1,5 @@
 import { RipleyPublicacionService } from './ripley-publicacion.service';
+import { resumenParaSku } from './ripley-publicacion';
 
 const SCOPE = { userId: 'u', storeId: 's' };
 
@@ -218,5 +219,49 @@ describe('seguimiento de lo enviado', () => {
         const { service, ripley } = construir();
         ripley.estadoDeImportacion.mockResolvedValue({ status: 'RUNNING' });
         expect((await service.estado(SCOPE, '77', '88')).resumen).toBe('en-curso');
+    });
+});
+
+describe('envío de una carga masiva (un solo archivo)', () => {
+    const encender = () => { process.env.RIPLEY_PUBLISH_ENABLED = 'true'; process.env.RIPLEY_PUBLISH_SKUS = '*'; };
+
+    it('manda juntos los que pasan las comprobaciones y deja fuera, con su motivo, el que no', async () => {
+        encender();
+        const { service, sync, ripley } = construir();
+        const bueno = producto({ id: 'p1', sku: 'A1' });
+        const sinCategoria = producto({ id: 'p2', sku: 'B2', marketplaceIds: {} });
+        sync.familiaDe.mockImplementation(async (_s: any, id: string) => [id === 'p1' ? bueno : sinCategoria]);
+        sync.findScopedProduct.mockImplementation(async (_s: any, id: string) => (id === 'p1' ? bueno : sinCategoria));
+
+        const r = await service.publicarLote(SCOPE, ['p1', 'p2'], 'c1');
+        expect(ripley.importarProductosYOfertas).toHaveBeenCalledTimes(1);
+        expect(r.enviados).toEqual([{ id: 'p1', sku: 'A1' }]);
+        expect(r.rechazados).toEqual([expect.objectContaining({ id: 'p2', motivo: expect.stringContaining('no tiene categoría') })]);
+    });
+
+    it('una marca fuera del catálogo sale como GENÉRICO y se informa', async () => {
+        encender();
+        const { service, sync, ripley } = construir({ marcaValida: false });
+        sync.findScopedProduct.mockResolvedValue(producto({ aiAttributes: { ...producto().aiAttributes, ripley: { name: 'lonchera', shortDescription: 'x', brand: 'Acme' } } }));
+        sync.familiaDe.mockImplementation(async () => [await sync.findScopedProduct()]);
+
+        const r = await service.publicarLote(SCOPE, ['p1'], 'c1');
+        expect(r.genericos).toEqual([{ id: 'p1', sku: 'BP000007', marca: 'Acme' }]);
+        expect(ripley.importarProductosYOfertas.mock.calls[0][1]).toContain('GENÉRICO');
+    });
+
+    it('si Ripley limita las peticiones no se pierde nada: queda por reintentar', async () => {
+        encender();
+        const { service, ripley } = construir();
+        ripley.importarProductosYOfertas.mockRejectedValue(new Error('Ripley limitó las peticiones. Inténtalo de nuevo en unos segundos.'));
+        const r = await service.publicarLote(SCOPE, ['p1'], 'c1');
+        expect(r.porReintentar).toEqual(['p1']);
+        expect(r.enviados).toEqual([]);
+    });
+
+    it('un error de otro producto del mismo archivo no cuenta como propio', () => {
+        const estado = { resumen: 'con-errores' as const, errores: { productos: ['Línea 3 (SKU B2): falta color'], ofertas: [] } };
+        expect(resumenParaSku(estado, 'A1')?.resumen).toBe('listo');
+        expect(resumenParaSku(estado, 'B2')?.resumen).toBe('con-errores');
     });
 });

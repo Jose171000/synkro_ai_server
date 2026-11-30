@@ -143,16 +143,16 @@ describe('motivosDelReporte (el reporte de errores de Ripley)', () => {
             '"categoria";"sku_seller";"line number";"warnings";"errors"',
             '"X/Y";"BP000007";"2";"";"1001|The category MALETERÍA BOLSOS Y CARTERAS/LONCHERAS is unknown"',
         ].join('\r\n');
-        expect(motivosDelReporte(p47)).toEqual(['Línea 2: 1001|The category MALETERÍA BOLSOS Y CARTERAS/LONCHERAS is unknown']);
+        expect(motivosDelReporte(p47)).toEqual(['Línea 2 (SKU BP000007): 1001|The category MALETERÍA BOLSOS Y CARTERAS/LONCHERAS is unknown']);
     });
 
     it('devuelve el motivo y la línea, aunque la fila rechazada traiga comillas, «;» y saltos de línea', () => {
-        expect(motivosDelReporte(REPORTE)).toEqual(['Línea 2: The state of the product is unknown']);
+        expect(motivosDelReporte(REPORTE)).toEqual(['Línea 2 (SKU BP000007): The state of the product is unknown']);
     });
 
     it('con varias filas rechazadas devuelve un motivo por cada una', () => {
         const dos = `${REPORTE}\r\n"X";"B2";"d";"Nuevo";"3";"The sku is required"\r\n`;
-        expect(motivosDelReporte(dos)).toEqual(['Línea 2: The state of the product is unknown', 'Línea 3: The sku is required']);
+        expect(motivosDelReporte(dos)).toEqual(['Línea 2 (SKU BP000007): The state of the product is unknown', 'Línea 3 (SKU B2): The sku is required']);
     });
 
     it('un reporte sin columna de mensaje o vacío no inventa motivos', () => {

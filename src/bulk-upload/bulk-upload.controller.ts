@@ -1,3 +1,4 @@
+import { motivoRipleyNoDisponible } from '../sync/publicacion-masiva';
 import {
     Controller, Post, Get,
     UseInterceptors, UploadedFile, UploadedFiles, Res,
@@ -35,7 +36,8 @@ import { asignarSkus } from '../products/variantes';
 import { hoyEnLima } from '../sync/descuento-general';
 
 /** Canales donde la carga masiva puede publicar sola. */
-const CANALES_PUBLICABLES = ['mercadolibre', 'falabella', 'woocommerce'];
+/** Ripley entra solo si el servidor tiene encendida su publicación: si no, cada producto fallaría. */
+const canalesPublicables = () => ['mercadolibre', 'falabella', 'woocommerce', ...(motivoRipleyNoDisponible() ? [] : ['ripley'])];
 
 /** La fila no indica fotos y el ZIP no tiene ninguna con su SKU (una variante puede usar entonces las de su grupo). */
 class SinFotos extends Error { }
@@ -166,7 +168,7 @@ export class BulkUploadController {
         const storeId: string = req.store.storeId;
         const tienda = (await this.stores.listMine(req.user.id)).stores.find((t: any) => t.id === storeId)?.name ?? '';
         const canales = [...new Set((await this.syncService.getConnections(storeId))
-            .filter((c: any) => c.status === 'active' && CANALES_PUBLICABLES.includes(c.marketplace))
+            .filter((c: any) => c.status === 'active' && canalesPublicables().includes(c.marketplace))
             .map((c: any) => c.marketplace as string))];
         const buffer = await plantillaDeProductos(tienda, canales);
         // Se responde directo: el interceptor global envolvería el archivo en JSON y Excel no podría abrirlo.
@@ -239,12 +241,12 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
             const scope = { userId: req.user.id as string, storeId };
             const conectados: string[] = storeId && req.store?.permissions?.includes('canales.publicar')
                 ? [...new Set((await this.syncService.getConnections(storeId))
-                    .filter((c: any) => c.status === 'active' && CANALES_PUBLICABLES.includes(c.marketplace))
+                    .filter((c: any) => c.status === 'active' && canalesPublicables().includes(c.marketplace))
                     .map((c: any) => c.marketplace as string))]
                 : [];
 
             // Canales marcados en pantalla: valen para las filas que no traen su propia columna `canales`.
-            const marcados = partirLista(String(req.body?.canales ?? '')).map(t => t.toLowerCase()).filter(t => CANALES_PUBLICABLES.includes(t));
+            const marcados = partirLista(String(req.body?.canales ?? '')).map(t => t.toLowerCase()).filter(t => canalesPublicables().includes(t));
 
             // Ejes de variación de cada fila (eje_1/valor_1…). Un «sku_padre» con ejes es un producto con variantes; sin ejes, como antes.
             const leerEjes = (row: any) => COLUMNAS.ejes.map((c) => ({ nombre: (this.getVal(row, c.eje) ?? '').trim(), valor: (this.getVal(row, c.valor) ?? '').trim() }));
@@ -493,7 +495,7 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
         const lote = await this.bulkBatch.paraReintentar(batchId, req.user.id);
         if (!lote) throw new NotFoundException('No se encontró esa carga.');
         if (!lote.puedeReintentarse) throw new BadRequestException('Esa carga todavía está en proceso. Espera a que termine para reintentar.');
-        if (!lote.fallidos.length && !lote.falabellaPendientes.length) throw new BadRequestException('Esa carga no tiene productos por reintentar.');
+        if (!lote.fallidos.length && !lote.falabellaPendientes.length && !lote.ripleyPendientes.length) throw new BadRequestException('Esa carga no tiene productos por reintentar.');
 
         let nuevoLote: string | undefined;
         if (lote.fallidos.length) {
@@ -514,8 +516,13 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
                 batchId, userId: req.user.id, storeId: lote.storeId, productIds: lote.falabellaPendientes, cuentas: lote.payloadBase.cuentas,
             }, { attempts: 2, backoff: { type: 'exponential', delay: 60_000 } });
         }
+        if (lote.ripleyPendientes.length && lote.payloadBase) {
+            await this.listingsQueue.add('repartir-ripley', {
+                batchId, userId: req.user.id, storeId: lote.storeId, productIds: lote.ripleyPendientes, cuentas: lote.payloadBase.cuentas,
+            }, { attempts: 1 });
+        }
         return {
-            message: `${lote.fallidos.length} productos fallidos vueltos a encolar. ${lote.falabellaPendientes.length} reenviados a Falabella.`,
+            message: `${lote.fallidos.length} productos fallidos vueltos a encolar. ${lote.falabellaPendientes.length} reenviados a Falabella${lote.ripleyPendientes.length ? ` y ${lote.ripleyPendientes.length} a Ripley` : ''}.`,
             batchId: nuevoLote,
             reintentados: lote.fallidos.length,
             falabellaReenviados: lote.falabellaPendientes.length,
