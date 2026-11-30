@@ -368,7 +368,16 @@ Pendientes por tienda gestionada (`strategy_tasks`) y sección «Estrategia».
 - **Un solo calendario:** dos tiendas no pueden tener reunión a la misma hora, aunque las atiendan responsables distintos.
 - Al reservar: evento con Meet, invitación al cliente (y al responsable principal), sala abierta y transcripción automática.
 - Pendiente de publicar la app de Google: mientras esté en modo prueba hay que reconectar cada 7 días.
-- **Falta (fase 4):** traer la transcripción, resumirla con IA y crear los pendientes.
+## 7f. Fase 4: de la reunión a los pendientes (hecha; falta probarla con una reunión real)
+
+- Cada 5 minutos se revisan las reuniones terminadas; se reintenta cada 10 minutos hasta que Google entrega el texto. Sin texto 24
+  horas después: «sin transcripción». La agencia puede pulsar «Buscar ahora».
+- La transcripción se guarda antes de resumir. La resume DeepSeek (resumen, puntos importantes y pendientes); si falla 5 veces
+  queda «sin resumen» con la transcripción disponible. **El texto de la reunión se envía a DeepSeek.**
+- En tiendas gestionadas los pendientes se crean solos, visibles para el cliente, con la frase de la que salen. Se asignan por nombre
+  si señala a una sola persona del equipo; si no, al responsable principal «por confirmar».
+- `GET /estrategia/reuniones/realizadas` · `GET` y `POST /estrategia/reuniones/:id/transcripcion`.
+- **Falta:** avisar por correo que el resumen está listo.
 
 ## 8. API de la fase 1 (borrador original)
 
@@ -397,7 +406,7 @@ El portafolio cruza varias tiendas, así que se resuelve por el rol global (supe
 | 2 | **Hecho:** solicitudes por formulario, solo sincronización y correos. **Falta:** chat con IA y adjuntos | Fase 1 |
 | 2b | Tareas de la IA: capa de acciones con vista previa, aprobación y deshacer (incluye los descuentos y la fase 4 del MCP) | Fase 2 |
 | 3 | **Hecho:** conexión con Google y reserva (falta probar con la cuenta real y publicar la app) | Verificar 7.3 |
-| 4 | Google: transcripción → resumen con IA y pendientes automáticos | Fase 3 |
+| 4 | **Hecho:** transcripción → resumen con IA y pendientes (falta probar con una reunión real) | Fase 3 |
 | 5 | Espacio estilo Basecamp (mensajes, documentos, agenda, check-ins) | Fase 1 |
 
 Solicitudes va antes que Google porque entrega valor sin depender de permisos externos.
