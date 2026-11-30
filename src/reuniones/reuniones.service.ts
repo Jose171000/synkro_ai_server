@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { MoreThan, Repository } from 'typeorm';
+import { MoreThan, Not, Repository } from 'typeorm';
 import { Store } from '../stores/entities/store.entity';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
 import { User } from '../users/entities/user.entity';
@@ -51,7 +51,8 @@ export class ReunionesService {
     async listar(storeId: string) {
         const store = await this.tienda(storeId);
         const filas = await this.reuniones.find({
-            where: { store: { id: storeId }, status: 'agendada', endAt: MoreThan(new Date()) },
+            // Una reunión que se tuvo antes de hora y ya tiene resumen pasa a «realizadas».
+            where: { store: { id: storeId }, status: 'agendada', endAt: MoreThan(new Date()), transcriptStatus: Not('lista') },
             relations: { createdBy: true },
             order: { startAt: 'ASC' },
         });
