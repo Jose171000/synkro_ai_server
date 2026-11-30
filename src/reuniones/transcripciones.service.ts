@@ -4,10 +4,12 @@ import { In, LessThan, Repository } from 'typeorm';
 import { StrategyTask } from '../estrategia/entities/strategy-task.entity';
 import { Store } from '../stores/entities/store.entity';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
+import { StoreMember } from '../stores/entities/store-member.entity';
 import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
 import { Meeting, MOTIVOS_GESTIONADA, MOTIVOS_SOLO_SYNC } from './entities/meeting.entity';
 import { GoogleService } from './google.service';
+import { Persona, personaNombrada, quienEsQuien } from './participantes';
 import { PendienteDeReunion, ResumenIa } from './resumen-ia';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -17,7 +19,6 @@ const ESPERA_ENTRE_INTENTOS = 10 * 60 * 1000;
 const PLAZO = 24 * 3600 * 1000;
 const MAXIMO_DE_FALLOS_DE_IA = 5;
 
-const normalizar = (t: string) => t.toLowerCase().normalize('NFD').replace(/[̀-ͯ]/g, '').trim();
 const motivoDe = (m: string) => (MOTIVOS_GESTIONADA as Record<string, string>)[m] ?? (MOTIVOS_SOLO_SYNC as Record<string, string>)[m] ?? m;
 
 export type EstadoDeTranscripcion = 'pendiente' | 'procesando' | 'lista' | 'sin_transcripcion' | 'sin_resumen';
@@ -39,6 +40,7 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
         @InjectRepository(User) private readonly users: Repository<User>,
         private readonly google: GoogleService,
         private readonly ia: ResumenIa,
+        @InjectRepository(StoreMember) private readonly miembros: Repository<StoreMember>,
     ) { }
 
     onModuleInit() {
@@ -82,7 +84,8 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
             }
             let resumen;
             try {
-                resumen = await this.ia.resumir(transcripcion, { tienda: m.store.name, userId: m.createdBy?.id ?? null });
+                const { equipo, cliente } = await this.personas(m.store.id);
+                resumen = await this.ia.resumir(transcripcion, { tienda: m.store.name, userId: m.createdBy?.id ?? null, participantes: quienEsQuien(transcripcion, equipo, cliente) });
             } catch (e: any) {
                 this.logger.error(`La IA no pudo resumir la reunión ${id}: ${e?.message}`);
                 const fallos = m.attempts + 1;
@@ -103,26 +106,30 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
         return estado;
     }
 
+    /** El equipo de Synkro de la tienda (responsables y superadmins) y las personas del cliente. */
+    private async personas(storeId: string): Promise<{ equipo: Persona[]; cliente: Persona[]; principal: string | null }> {
+        const [aCargo, admins, miembros] = await Promise.all([
+            this.asignaciones.find({ where: { store: { id: storeId } }, relations: { user: true } }),
+            this.users.find({ where: { role: UserRole.ADMIN, isActive: true }, select: { id: true, name: true, lastName: true } }),
+            this.miembros.find({ where: { store: { id: storeId } }, relations: { user: true } }),
+        ]);
+        const persona = (u: User): Persona => ({ id: u.id, nombre: `${u.name ?? ''} ${u.lastName ?? ''}`.trim() });
+        const equipo = [...new Map([...aCargo.map((x) => x.user), ...admins].map((u) => [u.id, persona(u)])).values()];
+        const deSynkro = new Set(equipo.map((p) => p.id));
+        return {
+            equipo,
+            cliente: miembros.filter((x) => !deSynkro.has(x.user.id)).map((x) => persona(x.user)),
+            principal: aCargo.find((x) => x.principal)?.user.id ?? null,
+        };
+    }
+
     private async crearPendientes(m: Meeting, pendientes: PendienteDeReunion[]): Promise<void> {
         if (!pendientes.length || (await this.tareas.count({ where: { meeting: { id: m.id } } }))) return;
-        const [aCargo, admins] = await Promise.all([
-            this.asignaciones.find({ where: { store: { id: m.store.id } }, relations: { user: true } }),
-            this.users.find({ where: { role: UserRole.ADMIN, isActive: true }, select: { id: true, name: true, lastName: true } }),
-        ]);
-        const equipo = [...aCargo.map((a) => a.user), ...admins];
-        const principal = aCargo.find((a) => a.principal)?.user ?? null;
-        // Solo se asigna por nombre si ese nombre señala a una única persona del equipo.
-        const porNombre = (quien: string) => {
-            const buscado = normalizar(quien);
-            const hallados = [...new Set(equipo.filter((u) => {
-                const completo = normalizar(`${u.name ?? ''} ${u.lastName ?? ''}`);
-                return completo === buscado || normalizar(u.name ?? '') === buscado;
-            }).map((u) => u.id))];
-            return hallados.length === 1 ? hallados[0] : null;
-        };
+        const { equipo, cliente, principal } = await this.personas(m.store.id);
         await this.tareas.save(pendientes.map((p) => {
-            const nombrado = p.lado === 'synkro' && p.quien ? porNombre(p.quien) : null;
-            const asignado = p.lado === 'synkro' ? nombrado ?? principal?.id ?? null : null;
+            // Solo se asigna por nombre si ese nombre señala a una única persona del lado al que le toca.
+            const nombrado = p.quien ? personaNombrada(p.quien, p.lado === 'synkro' ? equipo : cliente)?.id ?? null : null;
+            const asignado = nombrado ?? (p.lado === 'synkro' ? principal : null);
             return this.tareas.create({
                 store: { id: m.store.id } as Store,
                 meeting: { id: m.id } as Meeting,
@@ -137,7 +144,7 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
                 executor: p.ejecutor,
                 origin: 'reunion',
                 visibleToClient: true,
-                needsConfirmation: p.porConfirmar || (p.lado === 'synkro' && !!p.quien && !nombrado),
+                needsConfirmation: p.porConfirmar || (!!p.quien && !nombrado),
                 createdById: m.createdBy?.id ?? null,
             });
         }));

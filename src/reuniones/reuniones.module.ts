@@ -3,6 +3,7 @@ import { TypeOrmModule } from '@nestjs/typeorm';
 import { RedisModule } from '../redis/redis.module';
 import { Store } from '../stores/entities/store.entity';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
+import { StoreMember } from '../stores/entities/store-member.entity';
 import { StoresModule } from '../stores/stores.module';
 import { User } from '../users/entities/user.entity';
 import { GoogleAccount } from './entities/google-account.entity';
@@ -15,7 +16,7 @@ import { ResumenIa } from './resumen-ia';
 import { TranscripcionesService } from './transcripciones.service';
 
 @Module({
-    imports: [RedisModule, StoresModule, TypeOrmModule.forFeature([GoogleAccount, Meeting, StrategyTask, Store, StoreAssignment, User])],
+    imports: [RedisModule, StoresModule, TypeOrmModule.forFeature([GoogleAccount, Meeting, StrategyTask, StoreMember, Store, StoreAssignment, User])],
     controllers: [ReunionesController, GoogleAdminController, GoogleCallbackController],
     providers: [GoogleService, ReunionesService, ResumenIa, TranscripcionesService],
 })
