@@ -122,3 +122,43 @@ describe('correo al escribir en el tablón', () => {
         await esperar();
     });
 });
+
+describe('subir y descargar archivos', () => {
+    function conArchivos(opciones: { agencia?: boolean; archivosActuales?: number } = {}) {
+        const guardados: any[] = [];
+        const documentos: any = {
+            count: async ({ where }: any) => (where.mimeType ? (opciones.archivosActuales ?? 0) : opciones.archivosActuales ?? 0),
+            create: (x: any) => x,
+            save: async (x: any) => { guardados.push(x); return { ...x, id: 'doc1' }; },
+            createQueryBuilder: () => {
+                const qb: any = { addSelect: () => qb, where: () => qb, getOne: async () => ({ id: 'doc1', fileName: 'Guía.pdf', mimeType: 'application/pdf', content: Buffer.from('%PDF-1') }) };
+                return qb;
+            },
+        };
+        const proyectos: any = { findOne: async ({ where }: any) => (where.id === P ? { id: P } : null) };
+        const estrategia: any = { exigirGestionada: async () => undefined, esAgencia: async () => opciones.agencia ?? false };
+        return { servicio: new EspacioService({} as any, documentos, proyectos, {} as any, estrategia), guardados };
+    }
+    const pdf = { buffer: Buffer.from('%PDF-1.4 hola'), originalname: 'Guía de atributos.pdf' };
+
+    it('guarda el archivo con su tipo y tamaño, sin enlace', async () => {
+        const { servicio, guardados } = conArchivos({ agencia: true });
+        await servicio.subirArchivo('u1', 's1', P, pdf, undefined, []);
+        expect(guardados[0]).toMatchObject({ title: 'Guía de atributos.pdf', url: null, fileName: 'Guía de atributos.pdf', mimeType: 'application/pdf', size: pdf.buffer.length, side: 'synkro' });
+        expect(Buffer.isBuffer(guardados[0].content)).toBe(true);
+    });
+
+    it('el cliente necesita el permiso; sin archivo, con archivo falso o con demasiados, no se guarda', async () => {
+        await expect(conArchivos().servicio.subirArchivo('u1', 's1', P, pdf, undefined, ['estrategia.ver'])).rejects.toThrow('no puede escribir');
+        await expect(conArchivos().servicio.subirArchivo('u1', 's1', P, undefined, undefined, ['solicitudes.crear'])).rejects.toThrow('Elige un archivo');
+        await expect(conArchivos({ agencia: true }).servicio.subirArchivo('u1', 's1', P, { buffer: Buffer.from('hola'), originalname: 'falso.pdf' }, undefined, [])).rejects.toThrow('no parece ser un PDF');
+        await expect(conArchivos({ agencia: true, archivosActuales: 25 }).servicio.subirArchivo('u1', 's1', P, pdf, undefined, [])).rejects.toThrow('hasta');
+    });
+
+    it('descarga el archivo con su nombre y tipo; un proyecto ajeno no', async () => {
+        const { servicio } = conArchivos();
+        await expect(servicio.descargar('s1', P, '77777777-7777-4777-8777-777777777777')).resolves.toMatchObject({ nombre: 'Guía.pdf', tipo: 'application/pdf' });
+        await expect(servicio.descargar('s1', '99999999-9999-4999-8999-999999999999', '77777777-7777-4777-8777-777777777777')).rejects.toThrow('Proyecto no encontrado');
+        await expect(servicio.descargar('s1', P, 'xx')).rejects.toThrow('Archivo no encontrado');
+    });
+});

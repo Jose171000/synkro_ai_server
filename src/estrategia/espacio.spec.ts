@@ -1,4 +1,4 @@
-import { armarHilos, enlaceValido, textoLimpio, tocaAvisar } from './espacio';
+import { armarHilos, enlaceValido, MAXIMO_DE_ARCHIVO, nombreDeArchivo, textoLimpio, tocaAvisar, validarArchivo } from './espacio';
 
 const fila = (id: string, extra: Partial<Parameters<typeof armarHilos>[0][number]> = {}) => ({
     id, parentId: null, title: null, body: id, authorId: 'u1', authorName: 'Ana', authorSide: 'synkro' as const, createdAt: new Date('2026-12-01T10:00:00Z'), ...extra,
@@ -60,5 +60,38 @@ describe('avisos de mensajes nuevos', () => {
         expect(tocaAvisar(mapa, 'p1:luis@x.pe', t0 + 5 * 60 * 1000)).toBe(true);
         expect(tocaAvisar(mapa, 'p2:ana@x.pe', t0 + 5 * 60 * 1000)).toBe(true);
         expect(tocaAvisar(mapa, 'p1:ana@x.pe', t0 + 11 * 60 * 1000)).toBe(true);
+    });
+});
+
+describe('archivos de los documentos', () => {
+    const con = (...bytes: number[]) => Buffer.from([...bytes, 1, 2, 3, 4]);
+    const PDF = con(0x25, 0x50, 0x44, 0x46);
+    const ZIP = con(0x50, 0x4b, 0x03, 0x04);
+
+    it('acepta un archivo que de verdad es lo que dice su extensión, con el tipo que corresponde', () => {
+        expect(validarArchivo(PDF, 'Auditoría inicial.pdf')).toEqual({ nombre: 'Auditoría inicial.pdf', mime: 'application/pdf' });
+        expect(validarArchivo(ZIP, 'Ventas.XLSX').mime).toContain('spreadsheetml');
+        expect(validarArchivo(con(0xd0, 0xcf, 0x11, 0xe0), 'viejo.xls').mime).toBe('application/vnd.ms-excel');
+        expect(validarArchivo(con(0xff, 0xd8, 0xff), 'foto.jpeg').mime).toBe('image/jpeg');
+        expect(validarArchivo(Buffer.from('a,b\n1,2'), 'datos.csv').mime).toBe('text/csv');
+    });
+
+    it('rechaza lo que no es lo que dice, lo vacío, lo pesado y los tipos no admitidos', () => {
+        expect(() => validarArchivo(Buffer.from('<script>alert(1)</script>'), 'cosa.pdf')).toThrow('no parece ser un PDF');
+        expect(() => validarArchivo(PDF, 'programa.exe')).toThrow('no se admite');
+        expect(() => validarArchivo(PDF, 'pagina.html')).toThrow('no se admite');
+        expect(() => validarArchivo(PDF, 'sin-extension')).toThrow('no se admite');
+        expect(() => validarArchivo(Buffer.alloc(0), 'a.pdf')).toThrow('vacío');
+        expect(() => validarArchivo(Buffer.concat([PDF, Buffer.alloc(MAXIMO_DE_ARCHIVO)]), 'a.pdf')).toThrow('5 MB');
+        expect(() => validarArchivo(con(0x25, 0x50, 0x44, 0x46, 0), 'a.txt')).toThrow('no parece');
+    });
+
+    it('limpia el nombre: sin carpetas ni caracteres raros, con tildes bien leídas y largo acotado', () => {
+        expect(nombreDeArchivo(['C:', 'Users', 'Ana', 'Plantilla "final".pdf'].join(String.fromCharCode(92)))).toBe('Plantilla final.pdf');
+        expect(nombreDeArchivo('../../etc/pass<wd>.txt')).toBe('passwd.txt');
+        expect(nombreDeArchivo(Buffer.from('Auditoría.pdf', 'utf8').toString('latin1'))).toBe('Auditoría.pdf');
+        const largo = nombreDeArchivo(`${'a'.repeat(300)}.pdf`);
+        expect(largo.length).toBe(150);
+        expect(largo.endsWith('.pdf')).toBe(true);
     });
 });

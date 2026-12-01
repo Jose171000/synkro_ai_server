@@ -24,8 +24,22 @@ export class StrategyDocument {
     @Column({ type: 'varchar', length: 160 })
     title: string;
 
-    @Column({ type: 'varchar', length: 500 })
-    url: string;
+    /** El enlace, si el documento es un enlace; vacío si es un archivo guardado aquí. */
+    @Column({ type: 'varchar', length: 500, nullable: true })
+    url: string | null;
+
+    /** Si es un archivo: cómo se llama, de qué tipo es y cuánto pesa. El contenido no se carga en los listados. */
+    @Column({ type: 'varchar', length: 200, nullable: true })
+    fileName: string | null;
+
+    @Column({ type: 'varchar', length: 100, nullable: true })
+    mimeType: string | null;
+
+    @Column({ type: 'int', nullable: true })
+    size: number | null;
+
+    @Column({ type: 'bytea', nullable: true, select: false })
+    content: Buffer | null;
 
     @CreateDateColumn({ type: 'timestamptz' })
     createdAt: Date;

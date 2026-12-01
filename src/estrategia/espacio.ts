@@ -34,6 +34,60 @@ export function tocaAvisar(ultimos: Map<string, number>, clave: string, ahora = 
     return true;
 }
 
+export const MAXIMO_DE_ARCHIVO = 5 * 1024 * 1024;
+export const MAXIMO_DE_ARCHIVOS = 25;
+
+export class ArchivoNoValido extends Error { }
+
+const PDF = [0x25, 0x50, 0x44, 0x46];
+const ZIP = [0x50, 0x4b, 0x03, 0x04];
+const OLE = [0xd0, 0xcf, 0x11, 0xe0];
+const PNG = [0x89, 0x50, 0x4e, 0x47];
+const JPG = [0xff, 0xd8, 0xff];
+
+/** Lo que se acepta, por extensión: el tipo con que se devuelve y cómo debe empezar el archivo (texto = sin bytes nulos). */
+const TIPOS_DE_ARCHIVO: Record<string, { mime: string; empieza: number[] | 'texto' }> = {
+    pdf: { mime: 'application/pdf', empieza: PDF },
+    docx: { mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document', empieza: ZIP },
+    xlsx: { mime: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', empieza: ZIP },
+    pptx: { mime: 'application/vnd.openxmlformats-officedocument.presentationml.presentation', empieza: ZIP },
+    doc: { mime: 'application/msword', empieza: OLE },
+    xls: { mime: 'application/vnd.ms-excel', empieza: OLE },
+    ppt: { mime: 'application/vnd.ms-powerpoint', empieza: OLE },
+    png: { mime: 'image/png', empieza: PNG },
+    jpg: { mime: 'image/jpeg', empieza: JPG },
+    jpeg: { mime: 'image/jpeg', empieza: JPG },
+    csv: { mime: 'text/csv', empieza: 'texto' },
+    txt: { mime: 'text/plain', empieza: 'texto' },
+};
+
+export const EXTENSIONES_DE_ARCHIVO = Object.keys(TIPOS_DE_ARCHIVO);
+
+/** El nombre sin carpetas ni caracteres raros, con su extensión, y como mucho 150 caracteres. */
+export function nombreDeArchivo(original: string): string {
+    // El navegador manda el nombre en bytes de latin1: se vuelve a leer como utf-8 para no romper las tildes.
+    const leido = /[\u00c2\u00c3]/.test(original) ? Buffer.from(original, 'latin1').toString('utf8') : original;
+    const base = leido.split(/[\\/]/).pop() ?? '';
+    // eslint-disable-next-line no-control-regex
+    const limpio = base.replace(/[\u0000-\u001f\u007f"<>:*?|]/g, '').replace(/\s+/g, ' ').trim();
+    if (limpio.length <= 150) return limpio;
+    const punto = limpio.lastIndexOf('.');
+    return punto > 0 ? limpio.slice(0, 150 - (limpio.length - punto)) + limpio.slice(punto) : limpio.slice(0, 150);
+}
+
+/** ¿Es de verdad lo que dice su extensión? Por el nombre, el tamaño y cómo empieza. Devuelve el nombre limpio y el tipo con que se guarda. */
+export function validarArchivo(contenido: Buffer, original: string): { nombre: string; mime: string } {
+    const nombre = nombreDeArchivo(original ?? '');
+    const extension = nombre.includes('.') ? nombre.split('.').pop()!.toLowerCase() : '';
+    const tipo = TIPOS_DE_ARCHIVO[extension];
+    if (!nombre || !tipo) throw new ArchivoNoValido('Ese tipo de archivo no se admite. Sube un PDF, Word, Excel, PowerPoint, imagen, CSV o texto.');
+    if (!contenido?.length) throw new ArchivoNoValido('El archivo está vacío.');
+    if (contenido.length > MAXIMO_DE_ARCHIVO) throw new ArchivoNoValido('El archivo pesa más de 5 MB. Súbelo a Drive y pega el enlace.');
+    const bien = tipo.empieza === 'texto' ? !contenido.subarray(0, 4096).includes(0) : tipo.empieza.every((b, i) => contenido[i] === b);
+    if (!bien) throw new ArchivoNoValido('El archivo no parece ser un ' + extension.toUpperCase() + ' válido.');
+    return { nombre, mime: tipo.mime };
+}
+
 export interface MensajeCrudo {
     id: string;
     parentId: string | null;

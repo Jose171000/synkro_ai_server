@@ -1,6 +1,6 @@
 import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { Repository } from 'typeorm';
+import { IsNull, Not, Repository } from 'typeorm';
 import { MailService } from '../mail/mail.service';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
 import { StoreMember } from '../stores/entities/store-member.entity';
@@ -12,7 +12,7 @@ import { StrategyDocument } from './entities/strategy-document.entity';
 import { StrategyPost } from './entities/strategy-post.entity';
 import { StrategyProject } from './entities/strategy-project.entity';
 import { EstrategiaService } from './estrategia.service';
-import { armarHilos, enlaceValido, MAXIMO_DE_DOCUMENTOS, MAXIMO_DE_MENSAJES, textoLimpio, tocaAvisar } from './espacio';
+import { armarHilos, ArchivoNoValido, enlaceValido, MAXIMO_DE_ARCHIVOS, MAXIMO_DE_DOCUMENTOS, MAXIMO_DE_MENSAJES, textoLimpio, tocaAvisar, validarArchivo } from './espacio';
 import { SolicitudesService } from './solicitudes.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -106,7 +106,7 @@ export class EspacioService {
         ]);
         return {
             mensajes: armarHilos(filas.map((f) => ({ id: f.id, parentId: f.parent?.id ?? null, title: f.title, body: f.body, authorId: f.author?.id ?? null, authorName: nombreDe(f.author), authorSide: f.side, createdAt: f.createdAt })), userId, agencia),
-            documentos: docs.map((d) => ({ id: d.id, title: d.title, url: d.url, addedByName: nombreDe(d.addedBy), side: d.side, createdAt: d.createdAt, puedeBorrar: agencia || d.addedBy?.id === userId })),
+            documentos: docs.map((d) => ({ id: d.id, title: d.title, url: d.url, archivo: d.fileName ? { nombre: d.fileName, tamano: d.size, tipo: d.mimeType } : null, addedByName: nombreDe(d.addedBy), side: d.side, createdAt: d.createdAt, puedeBorrar: agencia || d.addedBy?.id === userId })),
             ultimaActividad: [filas[0]?.createdAt, docs[0]?.createdAt].filter((x): x is Date => !!x).sort((a, b) => b.getTime() - a.getTime())[0] ?? null,
         };
     }
@@ -149,6 +149,36 @@ export class EspacioService {
         if ((await this.documentos.count({ where: { project: { id: projectId } } })) >= MAXIMO_DE_DOCUMENTOS) throw new BadRequestException(`Un proyecto admite hasta ${MAXIMO_DE_DOCUMENTOS} documentos.`);
         const guardado = await this.documentos.save(this.documentos.create({ store: { id: storeId } as Store, project: proyecto, addedBy: { id: userId } as User, side, title, url }));
         return { id: guardado.id };
+    }
+
+    /** Sube un archivo (hasta 5 MB) al proyecto. Se guarda aquí, no en un enlace público: solo lo descarga quien ve el proyecto. */
+    async subirArchivo(userId: string, storeId: string, projectId: string, archivo: { buffer: Buffer; originalname: string } | undefined, titulo: string | undefined, permisos?: readonly string[]) {
+        const proyecto = await this.proyecto(storeId, projectId);
+        const side = await this.ladoQueEscribe(userId, storeId, permisos);
+        if (!archivo) throw new BadRequestException('Elige un archivo.');
+        let valido: { nombre: string; mime: string };
+        try {
+            valido = validarArchivo(archivo.buffer, archivo.originalname);
+        } catch (e) {
+            if (e instanceof ArchivoNoValido) throw new BadRequestException(e.message);
+            throw e;
+        }
+        if ((await this.documentos.count({ where: { project: { id: projectId } } })) >= MAXIMO_DE_DOCUMENTOS) throw new BadRequestException(`Un proyecto admite hasta ${MAXIMO_DE_DOCUMENTOS} documentos.`);
+        if ((await this.documentos.count({ where: { project: { id: projectId }, mimeType: Not(IsNull()) } })) >= MAXIMO_DE_ARCHIVOS) throw new BadRequestException(`Un proyecto admite hasta ${MAXIMO_DE_ARCHIVOS} archivos. Quita alguno o sube el nuevo a Drive y pega el enlace.`);
+        const guardado = await this.documentos.save(this.documentos.create({
+            store: { id: storeId } as Store, project: proyecto, addedBy: { id: userId } as User, side,
+            title: textoLimpio(titulo, 160) ?? valido.nombre.slice(0, 160), url: null,
+            fileName: valido.nombre, mimeType: valido.mime, size: archivo.buffer.length, content: archivo.buffer,
+        }));
+        return { id: guardado.id };
+    }
+
+    /** El archivo, para descargarlo. Quien ve el proyecto puede; se entrega siempre como descarga. */
+    async descargar(storeId: string, projectId: string, id: string) {
+        await this.proyecto(storeId, projectId);
+        const d = UUID.test(id ?? '') ? await this.documentos.createQueryBuilder('d').addSelect('d.content').where('d.id = :id AND d."projectId" = :projectId', { id, projectId }).getOne() : null;
+        if (!d?.content || !d.fileName) throw new NotFoundException('Archivo no encontrado.');
+        return { nombre: d.fileName, tipo: d.mimeType ?? 'application/octet-stream', contenido: d.content };
     }
 
     async borrarDocumento(userId: string, storeId: string, projectId: string, id: string) {

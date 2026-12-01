@@ -53,6 +53,8 @@ const TABLA: Record<string, string> = {
     'Espacio POST /estrategia/espacio/:projectId/mensajes': 'estrategia.ver',
     'Espacio DELETE /estrategia/espacio/:projectId/mensajes/:id': 'estrategia.ver',
     'Espacio POST /estrategia/espacio/:projectId/documentos': 'estrategia.ver',
+    'Espacio POST /estrategia/espacio/:projectId/documentos/archivo': 'estrategia.ver',
+    'Espacio GET /estrategia/espacio/:projectId/documentos/:id/archivo': 'estrategia.ver',
     'Espacio DELETE /estrategia/espacio/:projectId/documentos/:id': 'estrategia.ver',
     'Solicitudes GET /estrategia/solicitudes': 'estrategia.ver',
     'Solicitudes POST /estrategia/solicitudes': 'solicitudes.crear',
