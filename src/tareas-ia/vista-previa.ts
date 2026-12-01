@@ -151,9 +151,10 @@ export function armarItem(accion: AccionDeIa, p: ParametrosDeTarea, f: FichaDePr
 /** Lo que se puede decir de toda la tarea antes de aplicarla. */
 export function resumenDeAlcance(accion: AccionDeIa, items: readonly ItemDeVistaPrevia[]): string {
     const n = (d: Destino) => items.filter((i) => i.destino === d).length;
+    const s = (d: Destino, uno: string, varios: string) => `${n(d)} ${n(d) === 1 ? uno : varios}`;
     const partes: string[] = [];
-    if (n('inmediato')) partes.push(accion === 'apagar' ? `${n('inmediato')} se pausan al momento` : accion === 'prender' ? `${n('inmediato')} vuelven a la venta al momento` : `${n('inmediato')} se guardan al momento (no están en ningún canal)`);
-    if (n('revision')) partes.push(`${n('revision')} quedan pendientes en Marketplaces → Revisión hasta que una persona los apruebe`);
-    if (n('no')) partes.push(`${n('no')} no se tocan`);
+    if (n('inmediato')) partes.push(accion === 'apagar' ? s('inmediato', 'se pausa al momento', 'se pausan al momento') : accion === 'prender' ? s('inmediato', 'vuelve a la venta al momento', 'vuelven a la venta al momento') : s('inmediato', 'se guarda al momento (no está en ningún canal)', 'se guardan al momento (no están en ningún canal)'));
+    if (n('revision')) partes.push(s('revision', 'queda pendiente en Marketplaces → Revisión hasta que una persona lo apruebe', 'quedan pendientes en Marketplaces → Revisión hasta que una persona los apruebe'));
+    if (n('no')) partes.push(s('no', 'no se toca', 'no se tocan'));
     return `${items.length} ${items.length === 1 ? 'producto' : 'productos'}: ${partes.join('; ') || 'nada que cambiar'}.`;
 }

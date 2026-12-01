@@ -55,6 +55,6 @@ describe('qué pasaría con un producto', () => {
             armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha({ vinculos: [enCanal('falabella')] })),
             armarItem('precio', { cambio: { tipo: 'fijo', valor: 129 } }, ficha()),
         ];
-        expect(resumenDeAlcance('precio', items)).toBe('3 productos: 1 se guardan al momento (no están en ningún canal); 1 quedan pendientes en Marketplaces → Revisión hasta que una persona los apruebe; 1 no se tocan.');
+        expect(resumenDeAlcance('precio', items)).toBe('3 productos: 1 se guarda al momento (no está en ningún canal); 1 queda pendiente en Marketplaces → Revisión hasta que una persona lo apruebe; 1 no se toca.');
     });
 });
