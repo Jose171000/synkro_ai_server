@@ -114,8 +114,12 @@ export class EstrategiaService {
             agencia,
             revisa: await this.puedeRevisar(userId, storeId),
             resumen: resumenDeTareas(filas),
-            tareas: filas.map((t) => this.vista(t, agencia)),
-            ...(agencia ? { personas: await this.personas(userId, storeId) } : {}),
+            // «mia»: la creó quien mira, así que puede cambiarla (el cliente solo cambia lo que él creó).
+            tareas: filas.map((t) => ({ ...this.vista(t, agencia), mia: t.createdById === userId })),
+            ...(agencia
+                ? { personas: await this.personas(userId, storeId) }
+                // El cliente solo necesita a quién de su equipo puede asignarle una tarea.
+                : { equipo: (await this.personas(userId, storeId)).cliente.map((p) => ({ id: p.id, name: p.name })) }),
         };
     }
 
