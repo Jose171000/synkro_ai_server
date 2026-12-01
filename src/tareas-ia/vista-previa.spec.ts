@@ -49,6 +49,22 @@ describe('qué pasaría con un producto', () => {
         expect(armarItem('prender', {}, ficha({ vinculos: [enCanal('ripley')] }))).toMatchObject({ destino: 'no' });
     });
 
+    it('stock: poner, sumar y restar; sin canales se guarda y publicado queda en Revisión', () => {
+        expect(armarItem('stock', { stock: { tipo: 'fijo', valor: 20 } }, ficha())).toMatchObject({ antes: '5 unidades', despues: '20 unidades', destino: 'inmediato', antesStock: 5, nuevoStock: 20 });
+        expect(armarItem('stock', { stock: { tipo: 'sumar', valor: 10 } }, ficha())).toMatchObject({ despues: '15 unidades', nuevoStock: 15 });
+        expect(armarItem('stock', { stock: { tipo: 'restar', valor: 2 } }, ficha({ vinculos: [enCanal('falabella')] }))).toMatchObject({ despues: '3 unidades', destino: 'revision' });
+        expect(armarItem('stock', { stock: { tipo: 'fijo', valor: 1 } }, ficha())).toMatchObject({ despues: '1 unidad' });
+    });
+
+    it('stock: no baja de cero, no pasa el máximo y no toca lo que ya está así o lo que se está publicando', () => {
+        const resta = armarItem('stock', { stock: { tipo: 'restar', valor: 9 } }, ficha());
+        expect(resta).toMatchObject({ despues: '0 unidades', nuevoStock: 0, aviso: expect.stringContaining('quedaría en 0') });
+        expect(armarItem('stock', { stock: { tipo: 'sumar', valor: LIMITES.stockMaximo } }, ficha())).toMatchObject({ nuevoStock: LIMITES.stockMaximo, aviso: expect.stringContaining('máximo') });
+        expect(armarItem('stock', { stock: { tipo: 'fijo', valor: 5 } }, ficha())).toMatchObject({ destino: 'no', motivo: 'Ya tiene ese stock.' });
+        expect(armarItem('stock', { stock: { tipo: 'sumar', valor: 3 } }, ficha({ vinculos: [enCanal('falabella', 'publishing')] }))).toMatchObject({ destino: 'no', antes: '5 unidades', motivo: expect.stringContaining('publicando') });
+        expect(armarItem('stock', { stock: { tipo: 'fijo', valor: 0 } }, ficha({ stock: 0 }))).toMatchObject({ destino: 'no' });
+    });
+
     it('resume el alcance de toda la tarea', () => {
         const items = [
             armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha()),

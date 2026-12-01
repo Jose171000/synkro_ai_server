@@ -20,6 +20,16 @@ describe('lo que entiende la IA de una tarea sobre productos', () => {
         expect(limpiarPlan({ accion: 'precio', productos: { categoria: 'Calzado' }, cambio: { tipo: 'fijo', valor: '99,90' } }).parametros.cambio).toEqual({ tipo: 'fijo', valor: 99.9 });
     });
 
+    it('stock: poner, sumar o restar unidades enteras', () => {
+        expect(limpiarPlan({ accion: 'stock', productos: { categoria: 'Calzado' }, stock: { tipo: 'fijo', valor: 20 } }).parametros.stock).toEqual({ tipo: 'fijo', valor: 20 });
+        expect(limpiarPlan({ accion: 'stock', productos: { skus: ['A1'] }, stock: { tipo: 'sumar', valor: '10' } }).parametros.stock).toEqual({ tipo: 'sumar', valor: 10 });
+        expect(limpiarPlan({ accion: 'stock', productos: { sinStock: true }, stock: { tipo: 'fijo', valor: 0 } }).parametros.stock).toEqual({ tipo: 'fijo', valor: 0 });
+        const falla = (c: any) => { try { limpiarPlan(c); } catch (e) { return e as Error; } throw new Error('no falló'); };
+        for (const malo of [{ tipo: 'sumar', valor: 0 }, { tipo: 'restar', valor: -3 }, { tipo: 'fijo', valor: 2.5 }, { tipo: 'raro', valor: 3 }, { tipo: 'fijo' }, { tipo: 'fijo', valor: 1000000 }, undefined]) {
+            expect(falla({ accion: 'stock', productos: { todos: true }, stock: malo }).message).toMatch(/unidades|máximo/);
+        }
+    });
+
     it('apagar los productos sin stock', () => {
         expect(limpiarPlan({ accion: 'apagar', productos: { sinStock: true } })).toMatchObject({ accion: 'apagar', selector: { sinStock: true }, parametros: {} });
         expect(limpiarPlan({ accion: 'prender', productos: { stockMaximo: 3.7 } }).selector.stockMaximo).toBe(3);

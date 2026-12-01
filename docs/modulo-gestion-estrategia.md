@@ -515,6 +515,7 @@ Código: `src/tareas-ia/`. La persona escribe lo que quiere («baja 10 % a las s
 |---|---|---|
 | Cambiar precios | Porcentaje (sube o baja) o precio fijo; hasta ±50 % | `inventario.editar` |
 | Descuentos | Porcentaje o precio con descuento, con fecha de fin; o quitarlo; máximo 30 % | `inventario.editar` |
+| Cambiar stock | Poner una cantidad, o sumar o restar unidades; nunca baja de 0 ni pasa de 100 000 por producto | `inventario.editar` |
 | Apagar / prender | Pausa o reanuda las publicaciones | `canales.publicar` |
 
 - **Siempre además `cambios.aprobar`.** Quien no puede aplicar usa «pedir aprobación»: la tarea queda esperando y le llega un correo a
@@ -522,7 +523,8 @@ Código: `src/tareas-ia/`. La persona escribe lo que quiere («baja 10 % a las s
 - **Mismas reglas que el MCP** (`AccionesDeProductos` usa sus funciones): lo que no está en ningún canal se guarda al momento; lo
   publicado queda pendiente en Marketplaces → Revisión; pausar y reanudar actúan al momento. No hay un camino nuevo a los canales.
 - **Topes:** 200 productos por tarea, 10 tareas aplicadas por tienda al día, 20 preparaciones por persona y hora.
-- **Nada se aplica sobre números viejos:** si el precio cambió entre la vista previa y aplicar, ese producto se salta.
+- **Nada se aplica sobre números viejos:** si el precio (o el stock) cambió entre la vista previa y aplicar, ese producto se salta.
+- **Deshacer el stock** solo devuelve el número de antes si nadie lo tocó después (por ejemplo, ventas); si ya cambió, queda «para revisar».
 - **Deshacer:** lo guardado vuelve a su valor, lo que sigue esperando en Revisión se retira, y lo pausado se reanuda. Lo que ya se
   aprobó y se envió a un canal no se deshace solo: se avisa.
 - **Registro:** `strategy_ai_tasks` guarda el pedido, la vista previa, quién la pidió y quién la aplicó, y lo que pasó con cada producto.

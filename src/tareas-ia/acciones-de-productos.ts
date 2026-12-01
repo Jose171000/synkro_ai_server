@@ -52,12 +52,12 @@ export class AccionesDeProductos {
         return pausarOReanudar(this.servicios(), this.acceso(a), accion, { id });
     }
 
-    /** Las solicitudes de precio o descuento que quedaron esperando en Revisión desde ese momento, de esos productos. */
-    async pendientesDesde(a: Alcance, productIds: readonly string[], desde: Date): Promise<{ id: string; productId: string; field: string }[]> {
+    /** Las solicitudes (de precio, descuento o stock) que quedaron esperando en Revisión desde ese momento, de esos productos. */
+    async pendientesDesde(a: Alcance, productIds: readonly string[], desde: Date, campos: readonly string[] = ['price', 'promo']): Promise<{ id: string; productId: string; field: string }[]> {
         const ids = new Set(productIds);
         const pendientes = await this.cambios.list({ userId: a.userId, storeId: a.storeId }, 'pending');
         return pendientes
-            .filter((s) => ids.has(s.product.id) && ['price', 'promo'].includes(s.field) && s.createdAt.getTime() >= desde.getTime() - 1000)
+            .filter((s) => ids.has(s.product.id) && campos.includes(s.field) && s.createdAt.getTime() >= desde.getTime() - 1000)
             .map((s) => ({ id: s.id, productId: s.product.id, field: s.field }));
     }
 

@@ -17,6 +17,7 @@ import { AccionDeIa, armarItem, ETIQUETA_DE_ACCION, FichaDeProducto, ItemDeVista
 export const PERMISO_DE_ACCION: Record<AccionDeIa, Permiso> = {
     precio: 'inventario.editar',
     descuento: 'inventario.editar',
+    stock: 'inventario.editar',
     apagar: 'canales.publicar',
     prender: 'canales.publicar',
 };
@@ -158,6 +159,11 @@ export class TareasIaService {
             }
             // Entre la vista previa y ahora el precio pudo cambiar: no se aplica sobre números viejos.
             const f = await this.acciones.ficha(a, item.productId);
+            if (t.action === 'stock') {
+                if ((item.antesStock ?? null) !== f.stock) return { ...base, resultado: 'no se hizo', detalle: 'El stock cambió desde la vista previa: vuelve a preparar la tarea.' };
+                const r: any = await this.acciones.inventario(a, { id: item.productId, stock: item.nuevoStock });
+                return { ...base, resultado: r.resultado, detalle: r.detalle };
+            }
             if ((item.antesPrecio ?? null) !== (f.price ?? null) || (t.action === 'descuento' && (item.antesDescuento ?? null) !== (f.salePrice ?? null))) {
                 return { ...base, resultado: 'no se hizo', detalle: 'El precio cambió desde la vista previa: vuelve a preparar la tarea.' };
             }
@@ -203,7 +209,8 @@ export class TareasIaService {
         // Para poder retirar lo pendiente al deshacer: qué solicitudes de Revisión salieron de esta tarea.
         const conPendiente = resultados.filter((r) => r.resultado === 'pendiente de aprobación').map((r) => r.productId);
         if (conPendiente.length) {
-            const pendientes = await this.acciones.pendientesDesde(alcance, conPendiente, inicio).catch(() => [] as { id: string; productId: string; field: string }[]);
+            const campos = t.action === 'stock' ? ['stock'] : t.action === 'descuento' ? ['promo'] : ['price'];
+            const pendientes = await this.acciones.pendientesDesde(alcance, conPendiente, inicio, campos).catch(() => [] as { id: string; productId: string; field: string }[]);
             for (const r of resultados) r.solicitudes = pendientes.filter((p) => p.productId === r.productId).map((p) => p.id);
         }
         await this.tareas.update({ id }, { status: 'aplicada', result: resultados, appliedAt: new Date() });
@@ -286,6 +293,12 @@ export class TareasIaService {
                     salida.push(aunPendientes.size === ids.length
                         ? { ...base, resultado: 'retirado', detalle: 'La solicitud pendiente se retiró de Revisión.' }
                         : { ...base, resultado: 'ya enviado', detalle: 'Ya se aprobó y se envió al canal: hay que volver a cambiarlo.' });
+                } else if (r.resultado === 'aplicado' && t.action === 'stock') {
+                    // Si hubo ventas o cambios después, volver al número viejo los pisaría: se deja para revisar.
+                    const ahora = await this.acciones.ficha(a, r.productId);
+                    if (ahora.stock !== item.nuevoStock) { salida.push({ ...base, resultado: 'revisar', detalle: `El stock ya cambió (ahora ${ahora.stock}): ajústalo a mano en la app.` }); continue; }
+                    const x: any = await this.acciones.inventario(a, { id: r.productId, stock: item.antesStock });
+                    salida.push({ ...base, resultado: x.resultado === 'aplicado' ? 'deshecho' : 'revisar', detalle: x.detalle });
                 } else if (r.resultado === 'aplicado' && t.action === 'precio') {
                     const x: any = await this.acciones.inventario(a, { id: r.productId, price: item.antesPrecio ?? undefined });
                     salida.push({ ...base, resultado: x.resultado === 'aplicado' ? 'deshecho' : 'revisar', detalle: x.detalle });

@@ -6,12 +6,13 @@ import { calcularDescuento } from '../sync/descuento-general';
  * mismas del MCP (docs/mcp.md): lo que no está en ningún canal se guarda al momento; lo publicado queda pendiente en
  * Marketplaces → Revisión; pausar y reanudar actúan al momento.
  */
-export const ACCIONES = ['precio', 'descuento', 'apagar', 'prender'] as const;
+export const ACCIONES = ['precio', 'descuento', 'stock', 'apagar', 'prender'] as const;
 export type AccionDeIa = (typeof ACCIONES)[number];
 
 export const ETIQUETA_DE_ACCION: Record<AccionDeIa, string> = {
     precio: 'Cambiar precios',
     descuento: 'Precios con descuento',
+    stock: 'Cambiar stock',
     apagar: 'Apagar productos',
     prender: 'Prender productos',
 };
@@ -24,11 +25,15 @@ export const LIMITES = {
     /** Subir o bajar el precio regular. */
     cambioDePrecioMaximo: 50,
     tareasAplicadasPorDia: 10,
+    /** El stock que se puede poner o sumar de una vez: más es casi seguro un error de dedo. */
+    stockMaximo: 100000,
 } as const;
 
 export interface ParametrosDeTarea {
     /** precio */
     cambio?: { tipo: 'porcentaje' | 'fijo'; valor: number };
+    /** stock: poner una cantidad, o sumar o restar unidades */
+    stock?: { tipo: 'fijo' | 'sumar' | 'restar'; valor: number };
     /** descuento */
     porcentaje?: number;
     precioConDescuento?: number;
@@ -65,6 +70,8 @@ export interface ItemDeVistaPrevia {
     antesPrecio?: number | null;
     antesDescuento?: number | null;
     nuevoPrecio?: number;
+    antesStock?: number;
+    nuevoStock?: number;
 }
 
 /** Los canales a los que Synkro sabe mandar un descuento. */
@@ -93,6 +100,19 @@ export function armarItem(accion: AccionDeIa, p: ParametrosDeTarea, f: FichaDePr
             return { ...base, antes: accion === 'apagar' ? 'No está a la venta' : 'No está pausado', despues: '—', destino: 'no', motivo: accion === 'apagar' ? 'No está publicado en ningún canal de esta tienda.' : 'No está pausado en ningún canal.' };
         }
         return { ...base, antes: accion === 'apagar' ? `A la venta en ${canales.join(', ')}` : `Pausado en ${canales.join(', ')}`, despues: accion === 'apagar' ? 'Pausado' : 'A la venta', destino: 'inmediato' };
+    }
+
+    if (accion === 'stock') {
+        const c = p.stock!;
+        const antes = `${f.stock} ${f.stock === 1 ? 'unidad' : 'unidades'}`;
+        if (enOtroEstado(f)) return { ...base, antes, despues: '—', destino: 'no', motivo: NO_TOCAR };
+        const bruto = c.tipo === 'fijo' ? c.valor : c.tipo === 'sumar' ? f.stock + c.valor : f.stock - c.valor;
+        const nuevo = Math.min(Math.max(0, Math.trunc(bruto)), LIMITES.stockMaximo);
+        if (nuevo === f.stock) return { ...base, antes, despues: antes, destino: 'no', motivo: 'Ya tiene ese stock.' };
+        const avisos: string[] = [];
+        if (bruto < 0) avisos.push(`Tenía ${f.stock} y se restan ${c.valor}: quedaría en 0, no en negativo.`);
+        if (bruto > LIMITES.stockMaximo) avisos.push(`El máximo por producto es ${LIMITES.stockMaximo}.`);
+        return { ...base, antes, despues: `${nuevo} ${nuevo === 1 ? 'unidad' : 'unidades'}`, destino: dondeLlega, antesStock: f.stock, nuevoStock: nuevo, ...(avisos.length ? { aviso: avisos.join(' ') } : {}) };
     }
 
     if (enOtroEstado(f)) return { ...base, antes: soles(f.price), despues: '—', destino: 'no', motivo: NO_TOCAR };
