@@ -131,6 +131,37 @@ describe('tareas que crea el cliente', () => {
     });
 });
 
+describe('aviso de una entrega por aprobar', () => {
+    const esperar = () => new Promise((r) => setImmediate(r));
+
+    it('al dejarla en revisión le llega un correo a quien del cliente puede aprobar, no al equipo', async () => {
+        const { service } = construir();
+        const mail = { sendAvisoDeEstrategia: jest.fn(async () => undefined) };
+        (service as any).mail = mail;
+        await service.actualizar('marta', TIENDA, T2, { status: 'revision_cliente' });
+        await esperar();
+        expect(mail.sendAvisoDeEstrategia).toHaveBeenCalledTimes(1);
+        expect(mail.sendAvisoDeEstrategia).toHaveBeenCalledWith('dueno@x.test', expect.objectContaining({ heading: 'Por aprobar', subject: expect.stringContaining('Espera tu aprobación') }));
+    });
+
+    it('no avisa si ya estaba en revisión ni al moverla a otro estado', async () => {
+        const { service } = construir();
+        const mail = { sendAvisoDeEstrategia: jest.fn(async () => undefined) };
+        (service as any).mail = mail;
+        await service.actualizar('marta', TIENDA, T1, { description: 'Ya estaba esperando', status: 'revision_cliente' });
+        await service.actualizar('marta', TIENDA, T2, { status: 'en_curso' });
+        await esperar();
+        expect(mail.sendAvisoDeEstrategia).not.toHaveBeenCalled();
+    });
+
+    it('un correo que falla no deshace el cambio', async () => {
+        const { service } = construir();
+        (service as any).mail = { sendAvisoDeEstrategia: jest.fn(async () => { throw new Error('sin correo'); }) };
+        await expect(service.actualizar('marta', TIENDA, T2, { status: 'revision_cliente' })).resolves.toMatchObject({ status: 'revision_cliente' });
+        await esperar();
+    });
+});
+
 describe('qué ve el cliente', () => {
     it('no ve lo oculto, las notas internas ni la lista de personas', async () => {
         const { service } = construir();

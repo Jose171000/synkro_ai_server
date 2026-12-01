@@ -1,10 +1,12 @@
-import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, OnModuleDestroy, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, LessThan, Repository } from 'typeorm';
 import { StrategyTask } from '../estrategia/entities/strategy-task.entity';
 import { Store } from '../stores/entities/store.entity';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
 import { StoreMember } from '../stores/entities/store-member.entity';
+import { MailService } from '../mail/mail.service';
+import { permisosEfectivos } from '../stores/permissions';
 import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
 import { Meeting, MOTIVOS_GESTIONADA, MOTIVOS_SOLO_SYNC } from './entities/meeting.entity';
@@ -42,6 +44,7 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
         private readonly google: GoogleService,
         private readonly ia: ResumenIa,
         @InjectRepository(StoreMember) private readonly miembros: Repository<StoreMember>,
+        @Optional() private readonly mail?: MailService,
     ) { }
 
     onModuleInit() {
@@ -96,10 +99,35 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
             }
             if (m.store.managed) await this.crearPendientes(m, resumen.pendientes);
             await this.reuniones.update({ id }, { summary: resumen.resumen, keyPoints: resumen.puntos, transcriptStatus: 'lista' });
+            void this.avisarResumen(m, resumen.puntos);
             return 'lista';
         } catch (e) {
             await this.dejar(id, 'pendiente');
             throw e;
+        }
+    }
+
+    /** Al quedar listo el resumen, le llega un correo a la gente del cliente que puede ver la estrategia (el equipo de Synkro ya lo sabe). */
+    private async avisarResumen(m: Meeting, puntos: string[]): Promise<void> {
+        try {
+            if (!this.mail) return;
+            const [{ equipo }, miembros] = await Promise.all([this.personas(m.store.id), this.miembros.find({ where: { store: { id: m.store.id } }, relations: { user: true, customRole: true } })]);
+            const deSynkro = new Set(equipo.map((p) => p.id));
+            const fecha = new Intl.DateTimeFormat('es-PE', { timeZone: 'America/Lima', day: 'numeric', month: 'long' }).format(m.startAt);
+            for (const x of miembros) {
+                if (deSynkro.has(x.user.id) || x.user.isActive === false || !x.user.email || !permisosEfectivos(x.role, x.customRole).includes('estrategia.ver')) continue;
+                await this.mail.sendAvisoDeEstrategia(x.user.email, {
+                    storeName: m.store.name,
+                    subject: `Ya está el resumen de tu reunión del ${fecha}`,
+                    heading: 'Resumen de la reunión',
+                    intro: `Ya puedes ver el resumen, los acuerdos y la transcripción de la reunión del ${fecha} en Synkro.`,
+                    title: motivoDe(m.reason),
+                    lines: puntos.slice(0, 5),
+                    comment: null,
+                }).catch((e) => this.logger.error(`No se pudo avisar a ${x.user.email} del resumen: ${e?.message}`));
+            }
+        } catch (e: any) {
+            this.logger.error(`No se pudo avisar del resumen de la reunión ${m.id}: ${e?.message}`);
         }
     }
 

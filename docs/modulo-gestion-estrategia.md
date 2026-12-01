@@ -497,3 +497,11 @@ traduce a metas con fuente, canal y periodo, y nada se conecta sin autorización
   persona envía la solicitud cuando quiere. Las fotos las sube la persona (JPG, con la subida de imágenes existente); la IA no las toca.
   Tope de 40 turnos por persona y hora.
 - Los documentos (PDF, Excel) todavía se comparten como enlace: la subida de archivos solo acepta imágenes JPG.
+
+## 7l. Correos al cliente (hecho)
+
+- **Resumen listo:** al quedar listo el resumen de una reunión, llega un correo a las personas del cliente con permiso de ver la
+  estrategia (no al equipo de Synkro, que ya lo sabe), con los primeros puntos importantes.
+- **Por aprobar:** cuando la agencia deja una entrega en «Revisión del cliente», llega un correo a quienes del cliente pueden
+  aprobar (`estrategia.aprobar`). Solo cuando entra en revisión, no si ya estaba.
+- Si el correo falla, no deshace nada. La plantilla es `strategy-objective.hbs`, común a los avisos de Estrategia.

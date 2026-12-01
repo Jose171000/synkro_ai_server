@@ -10,6 +10,7 @@ import { UserRole } from '../users/user-role';
 import { ActualizarTareaDto, CrearTareaDto } from './dto/tarea.dto';
 import { StrategyProject } from './entities/strategy-project.entity';
 import { ESTADOS_DE_TAREA, StrategyTask } from './entities/strategy-task.entity';
+import { MailService } from '../mail/mail.service';
 import { SolicitudesService } from './solicitudes.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -51,7 +52,37 @@ export class EstrategiaService {
         @InjectRepository(User) private readonly users: Repository<User>,
         @InjectRepository(StrategyProject) private readonly proyectos: Repository<StrategyProject>,
         @Optional() private readonly solicitudes?: SolicitudesService,
+        @Optional() private readonly mail?: MailService,
     ) { }
+
+    /** Una entrega quedó esperando la aprobación del cliente: le llega un correo a quienes pueden aprobar. */
+    private async avisarRevision(storeId: string, title: string, description: string | null): Promise<void> {
+        try {
+            if (!this.mail) return;
+            const [store, miembros, aCargo] = await Promise.all([
+                this.stores.findOne({ where: { id: storeId }, select: { id: true, name: true } }),
+                this.miembros.find({ where: { store: { id: storeId } }, relations: { user: true, customRole: true } }),
+                this.asignaciones.find({ where: { store: { id: storeId } }, relations: { user: true } }),
+            ]);
+            const deSynkro = new Set(aCargo.map((a) => a.user.id));
+            for (const x of miembros) {
+                if (x.user.role === UserRole.ADMIN || deSynkro.has(x.user.id) || x.user.isActive === false || !x.user.email) continue;
+                if (!permisosEfectivos(x.role, x.customRole).includes('estrategia.aprobar')) continue;
+                await this.mail.sendAvisoDeEstrategia(x.user.email, {
+                    storeName: store?.name ?? 'tu tienda',
+                    subject: `Espera tu aprobación: ${title}`,
+                    heading: 'Por aprobar',
+                    intro: 'El equipo de Synkro dejó una entrega lista para que la revises. Puedes aprobarla o pedir cambios desde Estrategia.',
+                    title,
+                    lines: description ? [description.slice(0, 300)] : [],
+                    comment: null,
+                }).catch(() => undefined);
+            }
+        } catch {
+            // El correo no deshace ni frena el cambio de estado.
+        }
+    }
+
 
     private async esSuperadmin(userId: string): Promise<boolean> {
         return (await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } }))?.role === UserRole.ADMIN;
@@ -259,6 +290,7 @@ export class EstrategiaService {
             completedAt: status === 'listo' ? new Date() : null,
             createdById: userId,
         }));
+        if (status === 'revision_cliente') void this.avisarRevision(storeId, title, this.limpio(dto.description));
         return this.vista(await this.tarea(storeId, guardada.id), true);
     }
 
@@ -281,6 +313,7 @@ export class EstrategiaService {
         if (dto.dueDate !== undefined) t.dueDate = dto.dueDate;
         if (dto.visibleToClient !== undefined) t.visibleToClient = dto.visibleToClient;
         if (dto.needsConfirmation !== undefined) t.needsConfirmation = dto.needsConfirmation;
+        const entraEnRevision = dto.status === 'revision_cliente' && t.status !== 'revision_cliente';
         if (dto.status !== undefined && dto.status !== t.status) {
             // Sacarla de revisión como «lista» es aprobarla: solo quien puede aprobar, y queda registrado.
             if (t.status === 'revision_cliente' && dto.status === 'listo') {
@@ -293,6 +326,7 @@ export class EstrategiaService {
         }
         if (t.status === 'revision_cliente') t.visibleToClient = true;
         await this.tareas.save(t);
+        if (entraEnRevision) void this.avisarRevision(storeId, t.title, t.description);
         if (t.status === 'listo') await this.solicitudes?.alTerminarPendiente(t.id);
         return this.vista(await this.tarea(storeId, id), true);
     }
