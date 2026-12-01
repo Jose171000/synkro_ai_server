@@ -455,3 +455,17 @@ mockup deja que el cliente asigne tareas, y lo acordado es que solo la agencia l
   resúmenes largos salen en cuatro líneas con «Ver resumen completo».
 - Va incluido, aún sin usar desde la app, lo del paso 2: `GET /estrategia/reuniones/:id/detalle` (resumen, participantes y acuerdos
   de una reunión) y `?comoCliente=1` en el tablero y el plan, para que la agencia vea lo que ve el cliente.
+
+## 7i. Mockup, paso 2: portada del cliente, página de proyecto y de reunión (hecho)
+
+- Pestañas del cliente: Resumen, Proyectos, Reuniones, Solicitudes. La agencia: Objetivos, Proyectos, Reuniones, Solicitudes y «Vista del
+  cliente» (lo mismo que ve el cliente, sin aprobar ni reservar; el servidor solo quita datos con `?comoCliente=1`, nunca agrega).
+- Resumen: objetivo y resultados, lo que espera su aprobación (aprobar o pedir cambios), proyectos, próximo horario libre con
+  «Reservar este horario», próxima reunión con enlace de Meet y última reunión con su resumen.
+- Proyecto: página propia con estado, responsable, fechas, cifras por estado y su tablero; en las tarjetas en revisión, quién aprueba.
+- Reunión: página con resumen, puntos, acuerdos (con «Confirmar» para la agencia), participantes con su lado, transcripción con
+  buscador y otras reuniones. Usa `GET /estrategia/reuniones/:id/detalle`.
+- Decisión: los pendientes siguen siendo solo de la agencia (el mockup dejaba que el cliente los asignara; no se hizo).
+
+Siguiente: resultados clave automáticos desde las ventas. El Dueño también podrá escribir el objetivo con sus palabras; la IA lo
+traduce a metas con fuente, canal y periodo, y nada se conecta sin autorización previa (por decidir si además aprueba la agencia).
