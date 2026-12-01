@@ -93,7 +93,7 @@ async function exigirSinPublicar({ products }: ServiciosMcp, a: AccesoMcp, id: s
  * revisión. Sin ningún vínculo con canales: se guarda. En cualquier otra situación (publicándose, con error, en otra tienda)
  * no se toca.
  */
-async function cambiarInventario(servicios: ServiciosMcp, a: AccesoMcp, cambio: { id: string; price?: number; stock?: number }) {
+export async function cambiarInventario(servicios: ServiciosMcp, a: AccesoMcp, cambio: { id: string; price?: number; stock?: number }) {
     const p = await servicios.products.estadoParaCambiarInventario(cambio.id, a.userId, a.storeId);
     const base = { id: cambio.id, sku: p.sku, name: p.name, antes: { price: p.price, stock: p.stock } };
     const dto = {
@@ -140,13 +140,13 @@ async function unoPorUno<T extends { id: string }>(cambios: T[], hacer: (c: T) =
 /** Los canales a los que Synkro sabe mandar un descuento. */
 const CANALES_CON_DESCUENTO = ['falabella', 'mercadolibre', 'woocommerce', 'ripley'];
 
-type CambioDeDescuento = { id: string; precioConDescuento?: number; porcentaje?: number; quitar?: boolean; desde?: string; hasta?: string };
+export type CambioDeDescuento = { id: string; precioConDescuento?: number; porcentaje?: number; quitar?: boolean; desde?: string; hasta?: string };
 
 /**
  * El descuento de UN producto, con las mismas reglas que precio y stock: publicado queda pendiente siempre; sin vínculos se
  * guarda; en cualquier otra situación no se toca.
  */
-async function cambiarDescuento(servicios: ServiciosMcp, a: AccesoMcp, cambio: CambioDeDescuento) {
+export async function cambiarDescuento(servicios: ServiciosMcp, a: AccesoMcp, cambio: CambioDeDescuento) {
     const p = await servicios.products.estadoParaCambiarInventario(cambio.id, a.userId, a.storeId);
     const base = { id: cambio.id, sku: p.sku, name: p.name, antes: { price: p.price, salePrice: p.salePrice } };
 
@@ -200,10 +200,10 @@ async function cambiarDescuento(servicios: ServiciosMcp, a: AccesoMcp, cambio: C
     };
 }
 
-type AccionDePausa = 'pause' | 'resume';
+export type AccionDePausa = 'pause' | 'resume';
 
 /** Pausar o reanudar UN producto. Solo toca las publicaciones de esta tienda que admiten la acción; lo demás se dice. */
-async function pausarOReanudar(servicios: ServiciosMcp, a: AccesoMcp, accion: AccionDePausa, p: { id: string; canal?: string; todasLasVariantes?: boolean }) {
+export async function pausarOReanudar(servicios: ServiciosMcp, a: AccesoMcp, accion: AccionDePausa, p: { id: string; canal?: string; todasLasVariantes?: boolean }) {
     const info = await servicios.products.estadoParaCambiarInventario(p.id, a.userId, a.storeId);
     const base = { id: p.id, sku: info.sku, name: info.name };
     const r = await servicios.canales.ejecutarPorCanal(scope(a), p.id, accion, { marketplace: p.canal, grupo: p.todasLasVariantes });

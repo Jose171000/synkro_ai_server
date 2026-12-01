@@ -10,10 +10,11 @@ import { EstrategiaController } from '../estrategia/estrategia.controller';
 import { PlanController } from '../estrategia/plan.controller';
 import { SolicitudesController } from '../estrategia/solicitudes.controller';
 import { ReunionesController } from '../reuniones/reuniones.controller';
+import { TareasIaController } from '../tareas-ia/tareas-ia.controller';
 import { STORE_PERMISSION_KEY, STORE_ROLE_KEY, StoreAccessGuard } from './store-access.guard';
 import { esPermiso } from './permissions';
 
-const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController, ReunionesController];
+const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController, ReunionesController, TareasIaController];
 const VERBOS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
 /** Cada ruta de la aplicación que depende de una tienda, con el guard de tienda y su permiso, según Nest. */
@@ -58,6 +59,13 @@ const TABLA: Record<string, string> = {
     'Reuniones GET /estrategia/reuniones/horarios': 'reuniones.reservar',
     'Reuniones POST /estrategia/reuniones': 'reuniones.reservar',
     'Reuniones DELETE /estrategia/reuniones/:id': 'reuniones.reservar',
+    // Preparar solo propone. Aplicar y deshacer exigen además poder aprobar cambios y el permiso de lo que toca (en el servicio).
+    'TareasIa GET /estrategia/tareas-ia': 'estrategia.ver',
+    'TareasIa POST /estrategia/tareas-ia/preparar': 'solicitudes.crear',
+    'TareasIa POST /estrategia/tareas-ia/:id/aplicar': 'estrategia.ver',
+    'TareasIa POST /estrategia/tareas-ia/:id/pedir-aprobacion': 'solicitudes.crear',
+    'TareasIa POST /estrategia/tareas-ia/:id/descartar': 'solicitudes.crear',
+    'TareasIa POST /estrategia/tareas-ia/:id/deshacer': 'estrategia.ver',
     'Plan PUT /estrategia/plan/objetivo': 'estrategia.ver',
     // El cliente con permiso de aprobar propone; la agencia lo deja en vigor (se comprueba en el servicio).
     'Plan POST /estrategia/plan/objetivo/entender': 'estrategia.aprobar',

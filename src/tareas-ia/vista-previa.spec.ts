@@ -1,0 +1,60 @@
+import { armarItem, FichaDeProducto, LIMITES, resumenDeAlcance } from './vista-previa';
+
+const ficha = (extra: Partial<FichaDeProducto> = {}): FichaDeProducto => ({ id: 'p1', sku: 'SAN-1', name: 'Sandalia Brisa', price: 129, salePrice: null, stock: 5, vinculos: [], ...extra });
+const enCanal = (marketplace: string, estado = 'published', precioPropio: number | null = null) => ({ marketplace, estado, deLaTienda: true, precioPropio });
+
+describe('qué pasaría con un producto', () => {
+    it('precio: sin canales se guarda al momento; publicado queda en Revisión; con precio propio se avisa', () => {
+        const libre = armarItem('precio', { cambio: { tipo: 'porcentaje', valor: 10 } }, ficha());
+        expect(libre).toMatchObject({ antes: 'S/ 129.00', despues: 'S/ 141.90', destino: 'inmediato' });
+        const publicado = armarItem('precio', { cambio: { tipo: 'porcentaje', valor: -10 } }, ficha({ vinculos: [enCanal('falabella', 'published', 119)] }));
+        expect(publicado).toMatchObject({ despues: 'S/ 116.10', destino: 'revision', aviso: expect.stringContaining('precio propio') });
+        expect(armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha())).toMatchObject({ despues: 'S/ 99.00', destino: 'inmediato' });
+    });
+
+    it('precio: no se toca lo que se está publicando, lo que ya tiene ese precio ni lo que quedaría en cero', () => {
+        expect(armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha({ vinculos: [enCanal('falabella', 'publishing')] }))).toMatchObject({ destino: 'no', motivo: expect.stringContaining('publicando') });
+        expect(armarItem('precio', { cambio: { tipo: 'fijo', valor: 129 } }, ficha())).toMatchObject({ destino: 'no', motivo: 'Ya tiene ese precio.' });
+        expect(armarItem('precio', { cambio: { tipo: 'porcentaje', valor: -100 } }, ficha())).toMatchObject({ destino: 'no' });
+        expect(armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha({ price: null }))).toMatchObject({ destino: 'no' });
+    });
+
+    it('descuento: calcula el precio, respeta el máximo y avisa de los límites de Mercado Libre', () => {
+        const ok = armarItem('descuento', { porcentaje: 10, hasta: '2026-12-31' }, ficha(), '2026-12-01');
+        expect(ok).toMatchObject({ antes: 'S/ 129.00', destino: 'inmediato' });
+        expect(ok.despues).toBe('S/ 116.10 (10 %, hasta 2026-12-31)');
+        const demasiado = armarItem('descuento', { porcentaje: LIMITES.descuentoMaximo + 5, hasta: '2026-12-31' }, ficha(), '2026-12-01');
+        expect(demasiado).toMatchObject({ destino: 'no', motivo: expect.stringContaining(`máximo por tarea es ${LIMITES.descuentoMaximo} %`) });
+        const porPrecio = armarItem('descuento', { precioConDescuento: 60, hasta: '2026-12-31' }, ficha(), '2026-12-01');
+        expect(porPrecio).toMatchObject({ destino: 'no', motivo: expect.stringContaining('máximo') });
+        const meli = armarItem('descuento', { porcentaje: 3, hasta: '2026-12-31' }, ficha({ vinculos: [enCanal('mercadolibre')] }), '2026-12-01');
+        expect(meli).toMatchObject({ destino: 'revision', aviso: expect.stringContaining('5 % y 80 %') });
+    });
+
+    it('descuento: sin fecha de fin no se hace, y un canal sin descuentos lo frena', () => {
+        expect(armarItem('descuento', { porcentaje: 10 }, ficha(), '2026-12-01')).toMatchObject({ destino: 'no', motivo: expect.stringContaining('fecha de fin') });
+        expect(armarItem('descuento', { porcentaje: 10, hasta: '2026-12-31' }, ficha({ vinculos: [enCanal('amazon')] }), '2026-12-01')).toMatchObject({ destino: 'no', motivo: expect.stringContaining('descuentos') });
+    });
+
+    it('quitar un descuento: solo si hay uno; Falabella avisa', () => {
+        expect(armarItem('descuento', { quitar: true }, ficha())).toMatchObject({ destino: 'no', motivo: 'No tiene descuento.' });
+        expect(armarItem('descuento', { quitar: true }, ficha({ salePrice: 100 }))).toMatchObject({ antes: 'S/ 100.00', despues: 'S/ 129.00', destino: 'inmediato' });
+        expect(armarItem('descuento', { quitar: true }, ficha({ salePrice: 100, vinculos: [enCanal('falabella')] }))).toMatchObject({ destino: 'revision', aviso: expect.stringContaining('Seller Center') });
+    });
+
+    it('apagar y prender actúan al momento solo donde corresponde', () => {
+        expect(armarItem('apagar', {}, ficha({ vinculos: [enCanal('falabella'), enCanal('ripley', 'paused')] }))).toMatchObject({ antes: 'A la venta en falabella', despues: 'Pausado', destino: 'inmediato' });
+        expect(armarItem('apagar', {}, ficha())).toMatchObject({ destino: 'no', motivo: expect.stringContaining('No está publicado') });
+        expect(armarItem('prender', {}, ficha({ vinculos: [enCanal('ripley', 'paused')] }))).toMatchObject({ antes: 'Pausado en ripley', despues: 'A la venta', destino: 'inmediato' });
+        expect(armarItem('prender', {}, ficha({ vinculos: [enCanal('ripley')] }))).toMatchObject({ destino: 'no' });
+    });
+
+    it('resume el alcance de toda la tarea', () => {
+        const items = [
+            armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha()),
+            armarItem('precio', { cambio: { tipo: 'fijo', valor: 99 } }, ficha({ vinculos: [enCanal('falabella')] })),
+            armarItem('precio', { cambio: { tipo: 'fijo', valor: 129 } }, ficha()),
+        ];
+        expect(resumenDeAlcance('precio', items)).toBe('3 productos: 1 se guardan al momento (no están en ningún canal); 1 quedan pendientes en Marketplaces → Revisión hasta que una persona los apruebe; 1 no se tocan.');
+    });
+});

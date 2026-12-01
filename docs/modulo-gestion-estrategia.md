@@ -505,3 +505,25 @@ traduce a metas con fuente, canal y periodo, y nada se conecta sin autorización
 - **Por aprobar:** cuando la agencia deja una entrega en «Revisión del cliente», llega un correo a quienes del cliente pueden
   aprobar (`estrategia.aprobar`). Solo cuando entra en revisión, no si ya estaba.
 - Si el correo falla, no deshace nada. La plantilla es `strategy-objective.hbs`, común a los avisos de Estrategia.
+
+## 7m. Tareas de la IA sobre los productos (servidor hecho)
+
+Código: `src/tareas-ia/`. La persona escribe lo que quiere («baja 10 % a las sandalias de verano hasta el 15 de noviembre»); la IA
+(DeepSeek) lo traduce a una acción y a los productos, y el servidor arma la vista previa, producto por producto, sin cambiar nada.
+
+| Acción | Qué hace | Permiso que exige aplicarla |
+|---|---|---|
+| Cambiar precios | Porcentaje (sube o baja) o precio fijo; hasta ±50 % | `inventario.editar` |
+| Descuentos | Porcentaje o precio con descuento, con fecha de fin; o quitarlo; máximo 30 % | `inventario.editar` |
+| Apagar / prender | Pausa o reanuda las publicaciones | `canales.publicar` |
+
+- **Siempre además `cambios.aprobar`.** Quien no puede aplicar usa «pedir aprobación»: la tarea queda esperando y le llega un correo a
+  quienes pueden. Rutas en `/estrategia/tareas-ia` (preparar, aplicar, pedir-aprobacion, descartar, deshacer, y el listado).
+- **Mismas reglas que el MCP** (`AccionesDeProductos` usa sus funciones): lo que no está en ningún canal se guarda al momento; lo
+  publicado queda pendiente en Marketplaces → Revisión; pausar y reanudar actúan al momento. No hay un camino nuevo a los canales.
+- **Topes:** 200 productos por tarea, 10 tareas aplicadas por tienda al día, 20 preparaciones por persona y hora.
+- **Nada se aplica sobre números viejos:** si el precio cambió entre la vista previa y aplicar, ese producto se salta.
+- **Deshacer:** lo guardado vuelve a su valor, lo que sigue esperando en Revisión se retira, y lo pausado se reanuda. Lo que ya se
+  aprobó y se envió a un canal no se deshace solo: se avisa.
+- **Registro:** `strategy_ai_tasks` guarda el pedido, la vista previa, quién la pidió y quién la aplicó, y lo que pasó con cada producto.
+- Fuera de esta versión: crear productos, completar contenido y editar datos con IA (el MCP ya los tiene para productos sin publicar).
