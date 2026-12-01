@@ -9,10 +9,11 @@ Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios 
 |---|---|---|
 | 1 | Claves por tienda, `POST /api/v1/mcp`, 8 herramientas de lectura | **Hecha** |
 | 1b | MCP de plataforma para superadmins (`/mcp/admin`, claves `sya_`) y vista de todas las claves | **Hecha** (probada en producción con curl el 2026-11-24) |
-| 2 | Productos: crear (simples y con variantes), editar y completar con IA los que no están en ningún canal | **Hecha** (falta probarla con una clave real) |
-| 2b | Subir fotos desde el celular o la PC con un enlace de un solo uso | **Hecha** (falta probarla con una clave real) |
-| 3 | Precio y stock, dejando lo publicado pendiente de aprobación | **Hecha** (falta probarla con una clave real). Descuentos: pendiente |
-| 4 | Canales: publicar, pausar, descuentos, con vista previa y confirmación | Pendiente |
+| 2 | Productos: crear (simples y con variantes), editar y completar con IA los que no están en ningún canal | **Hecha** (crear probado con clave real; variantes, editar e IA, no) |
+| 2b | Subir fotos desde el celular o la PC con un enlace de un solo uso | **Hecha** (probada el 2026-11-28) |
+| 3 | Precio y stock, dejando lo publicado pendiente de aprobación | **Hecha** (probada en producción el 2026-11-29) |
+| 3b | Poner y quitar descuentos, con la misma aprobación | **Hecha** (falta probarla con una clave real) |
+| 4 | Canales: publicar y pausar, con vista previa y confirmación | Pendiente |
 | 5 | Gestión: ventas manuales, CRM, cobros, registros | Pendiente |
 | — | OAuth (conectar con un clic, sin copiar claves) | Opcional |
 
@@ -100,8 +101,16 @@ ver_fotos_subidas(subidaId) → direcciones → crear_producto
 * Ninguna clave puede llevar `cambios.aprobar`: aprobar lo hace una persona.
 * El precio debe ser mayor que 0. Se avisa de las cuentas con precio propio, que no toman el nuevo.
 * Una solicitud nueva reemplaza a la pendiente anterior del mismo producto, cuenta y campo (como en la app).
-* Los descuentos no se pueden cambiar desde el MCP todavía.
 * Usa el mismo camino que la app (`SyncService.updateInventory` con `siempreRevision`).
+
+### Descuentos
+
+`cambiar_descuento`, con el mismo permiso, tope de 20 y las mismas tres situaciones de la tabla. Cada cambio lleva una de `precioConDescuento`, `porcentaje` o `quitar`; al poner uno, `hasta` es obligatoria.
+
+* Se manda a Falabella, Mercado Libre, WooCommerce y Ripley. Publicado solo en otros canales: no se hace.
+* Si ningún canal admite la solicitud (p. ej. Ripley sin el envío de precios habilitado), responde «no se hizo» con el motivo.
+* Avisa de las cuentas con precio propio, de los límites de Mercado Libre (5–80 %) y de que Falabella no deja quitar un descuento desde Synkro.
+* Usa `SyncService.setPromo` con `siempreRevision`.
 
 ## Herramientas de lectura
 

@@ -5782,7 +5782,13 @@ export class SyncService implements OnModuleInit {
      * quitar una promoción ya enviada se hace en el Seller Center. Con el modo revisión espera aprobación (una solicitud por cuenta de
      * Falabella donde esté publicado); aprobarla lo guarda en el producto y lo manda.
      */
-    async setPromo(scope: SyncScope, productId: string, dto: { salePrice: number | null; saleStartDate?: string | null; saleEndDate?: string | null }): Promise<{ productId: string; message: string; pending?: number }> {
+    async setPromo(
+        scope: SyncScope,
+        productId: string,
+        dto: { salePrice: number | null; saleStartDate?: string | null; saleEndDate?: string | null },
+        /** Pide aprobación aunque la tienda tenga el modo revisión apagado (lo que pide un asistente). */
+        opciones: { siempreRevision?: boolean } = {},
+    ): Promise<{ productId: string; message: string; pending?: number }> {
         const product = await this.findScopedProduct(scope, productId);
 
         // Con el modo revisión, el descuento general espera aprobación (una solicitud por cuenta de Falabella donde está publicado).
@@ -5794,7 +5800,7 @@ export class SyncService implements OnModuleInit {
             relations: { connection: true },
         });
         const tieneRipley = (await this.listingLinkRepository.count({ where: { product: { id: productId }, marketplace: 'ripley', syncStatus: In(['published', 'paused']), connection: { store: { id: scope.storeId } } } })) > 0;
-        if ((cuentasConRevision.length || tieneRipley) && (await this.changeRequests.isReviewMode(scope.storeId))) {
+        if ((cuentasConRevision.length || tieneRipley) && (opciones.siempreRevision || await this.changeRequests.isReviewMode(scope.storeId))) {
             const inicio = quitarGeneral ? null : fechaDeFalabella(dto.saleStartDate);
             const fin = quitarGeneral ? null : fechaDeFalabella(dto.saleEndDate);
             if (!quitarGeneral) {

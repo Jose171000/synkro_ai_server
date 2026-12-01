@@ -119,9 +119,9 @@ describe('fotos por enlace', () => {
 
 describe('herramientas de escritura', () => {
     it('cada una exige su permiso de escritura, ninguno va por defecto, y ninguna está en el MCP de plataforma', () => {
-        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
+        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'cambiar_descuento', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
         for (const h of HERRAMIENTAS_DE_ESCRITURA) {
-            expect(h.permiso).toBe(h.name === 'cambiar_precio_y_stock' ? 'inventario.editar' : 'productos.editar');
+            expect(h.permiso).toBe(['cambiar_precio_y_stock', 'cambiar_descuento'].includes(h.name) ? 'inventario.editar' : 'productos.editar');
             expect(h.escribe).toBe(true);
         }
         expect(PERMISOS_MCP).toContain('productos.editar');
@@ -249,6 +249,65 @@ describe('herramientas de escritura', () => {
             const r: any = await cliente.callTool({ name: 'cambiar_precio_y_stock', arguments: { cambios: [{ id: ID(1), price: 1 }] } });
             expect(r.isError).toBe(true);
             expect(updateInventory).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('descuentos', () => {
+        const ID = '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d70';
+        const HASTA = '2099-12-31';
+        const vinculo = (extra: any = {}) => ({ marketplace: 'falabella', estado: 'published', deLaTienda: true, precioPropio: null, ...extra });
+        const llamar = async (vinculos: any[], cambio: any, respuesta: any = { pending: 1, message: 'En revisión.' }, salePrice: number | null = null) => {
+            const setPromo = jest.fn().mockResolvedValue(respuesta);
+            const products = { estadoParaCambiarInventario: jest.fn().mockResolvedValue({ name: 'X', sku: 'S', price: 200, salePrice, stock: 5, vinculos }) };
+            const { cliente } = await conectar(['inventario.editar'], { products, sync: { setPromo } });
+            const r: any = await cliente.callTool({ name: 'cambiar_descuento', arguments: { cambios: [{ id: ID, ...cambio }] } });
+            return { r, setPromo, dato: r.isError ? null : JSON.parse(texto(r)).resultados[0] };
+        };
+
+        it('lo publicado queda pendiente: se pide SIEMPRE en revisión', async () => {
+            const { setPromo, dato } = await llamar([vinculo()], { porcentaje: 10, desde: '2099-12-01', hasta: HASTA });
+            expect(setPromo).toHaveBeenCalledWith({ userId: 'u1', storeId: 's1' }, ID, { salePrice: 180, saleStartDate: '2099-12-01', saleEndDate: HASTA }, { siempreRevision: true });
+            expect(dato).toMatchObject({ resultado: 'pendiente de aprobación', solicitudes: 1, canales: ['falabella'] });
+        });
+
+        it('lo que no está en ningún canal se guarda', async () => {
+            const { dato } = await llamar([], { precioConDescuento: 150, hasta: HASTA }, { message: 'Guardado.' });
+            expect(dato).toMatchObject({ resultado: 'aplicado', pedido: { salePrice: 150, porcentaje: 25 } });
+        });
+
+        it('avisa de que Falabella no deja quitarlo y de los límites de Mercado Libre', async () => {
+            const quitar = await llamar([vinculo()], { quitar: true });
+            expect(quitar.setPromo).toHaveBeenCalledWith(expect.anything(), ID, { salePrice: null, saleStartDate: null, saleEndDate: null }, { siempreRevision: true });
+            expect(quitar.dato.aviso).toMatch(/Seller Center/);
+            const poco = await llamar([vinculo({ marketplace: 'mercadolibre' })], { porcentaje: 2, hasta: HASTA });
+            expect(poco.dato.aviso).toMatch(/entre 5 % y 80 %/);
+        });
+
+        it('si ningún canal creó la solicitud, no dice que quedó pendiente', async () => {
+            const { dato } = await llamar([vinculo({ marketplace: 'ripley' })], { porcentaje: 10, hasta: HASTA }, { pending: 0, message: 'Ripley no recibió el descuento.' });
+            expect(dato).toMatchObject({ resultado: 'no se hizo', detalle: 'Ripley no recibió el descuento.' });
+        });
+
+        it.each([
+            ['publicándose', [vinculo({ estado: 'pending' })], { porcentaje: 10, hasta: HASTA }, /publicando/],
+            ['en un canal sin descuentos', [vinculo({ marketplace: 'shopify' })], { porcentaje: 10, hasta: HASTA }, /no puede mandar descuentos/],
+            ['sin fecha de fin', [vinculo()], { porcentaje: 10 }, /fecha de fin/],
+            ['con un precio mayor que el regular', [vinculo()], { precioConDescuento: 250, hasta: HASTA }, /menor que el precio regular/],
+        ])('no toca un producto %s', async (_n, vinculos, cambio, motivo) => {
+            const { setPromo, dato } = await llamar(vinculos, cambio);
+            expect(dato.resultado).toBe('no se hizo');
+            expect(dato.detalle).toMatch(motivo);
+            expect(setPromo).not.toHaveBeenCalled();
+        });
+
+        it.each([
+            ['sin decir qué hacer', {}],
+            ['con precio y porcentaje a la vez', { precioConDescuento: 100, porcentaje: 10, hasta: HASTA }],
+            ['con 100 % de descuento', { porcentaje: 100, hasta: HASTA }],
+        ])('rechaza un cambio %s', async (_n, cambio) => {
+            const { r, setPromo } = await llamar([vinculo()], cambio);
+            expect(r.isError).toBe(true);
+            expect(setPromo).not.toHaveBeenCalled();
         });
     });
 

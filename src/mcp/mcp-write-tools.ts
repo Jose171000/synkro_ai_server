@@ -1,13 +1,14 @@
 import { BadRequestException, HttpException } from '@nestjs/common';
 import { z } from 'zod';
 import type { AccesoMcp } from './api-keys.service';
+import { calcularDescuento } from '../sync/descuento-general';
 import { descargarImagenes } from './imagenes-seguras';
 import type { HerramientaMcp, ServiciosMcp } from './mcp-tools';
 
 /**
  * Herramientas que CAMBIAN datos. Solo en el MCP de tienda (el de plataforma es de lectura), solo con claves que lleven el
  * permiso, y ninguna envía nada a un canal de venta por sí sola: crean productos, editan los que no están vinculados a ningún
- * canal, y los cambios de precio y stock de lo publicado quedan pendientes de que una persona los apruebe.
+ * canal, y los cambios de precio, stock y descuento de lo publicado quedan pendientes de que una persona los apruebe.
  */
 export interface HerramientaDeEscritura extends HerramientaMcp {
     escribe: true;
@@ -118,6 +119,84 @@ async function cambiarInventario(servicios: ServiciosMcp, a: AccesoMcp, cambio: 
     };
 }
 
+/** Uno por uno: el que falle no frena a los demás y se dice cuál fue. */
+async function unoPorUno<T extends { id: string }>(cambios: T[], hacer: (c: T) => Promise<any>): Promise<any[]> {
+    if (new Set(cambios.map((c) => c.id)).size !== cambios.length) throw new BadRequestException('Hay un producto repetido en la lista.');
+    const resultados: any[] = [];
+    for (const cambio of cambios) {
+        try {
+            resultados.push(await hacer(cambio));
+        } catch (error: any) {
+            if (!(error instanceof HttpException)) throw error;
+            resultados.push({ id: cambio.id, resultado: 'no se hizo', detalle: error.message });
+        }
+    }
+    return resultados;
+}
+
+/** Los canales a los que Synkro sabe mandar un descuento. */
+const CANALES_CON_DESCUENTO = ['falabella', 'mercadolibre', 'woocommerce', 'ripley'];
+
+type CambioDeDescuento = { id: string; precioConDescuento?: number; porcentaje?: number; quitar?: boolean; desde?: string; hasta?: string };
+
+/**
+ * El descuento de UN producto, con las mismas reglas que precio y stock: publicado queda pendiente siempre; sin vínculos se
+ * guarda; en cualquier otra situación no se toca.
+ */
+async function cambiarDescuento(servicios: ServiciosMcp, a: AccesoMcp, cambio: CambioDeDescuento) {
+    const p = await servicios.products.estadoParaCambiarInventario(cambio.id, a.userId, a.storeId);
+    const base = { id: cambio.id, sku: p.sku, name: p.name, antes: { price: p.price, salePrice: p.salePrice } };
+
+    const activos = p.vinculos.filter((v) => v.deLaTienda && ['published', 'paused'].includes(v.estado));
+    if (!activos.length && p.vinculos.some((v) => v.estado !== 'removed')) {
+        return { ...base, resultado: 'no se hizo', detalle: 'Se está publicando, tiene un error en un canal o está en otra tienda: revísalo y cámbialo en la app.' };
+    }
+    if (activos.length && !activos.some((v) => CANALES_CON_DESCUENTO.includes(v.marketplace))) {
+        return { ...base, resultado: 'no se hizo', detalle: 'Está publicado solo en canales a los que Synkro no puede mandar descuentos.' };
+    }
+    if (cambio.quitar && !activos.length && p.salePrice === null) return { ...base, resultado: 'sin cambios', detalle: 'No tiene descuento.' };
+
+    let nuevo: ReturnType<typeof calcularDescuento> | null = null;
+    if (!cambio.quitar) {
+        try {
+            nuevo = calcularDescuento(Number(p.price), cambio.porcentaje !== undefined
+                ? { modo: 'porcentaje', valor: cambio.porcentaje, desde: cambio.desde, hasta: cambio.hasta }
+                : { modo: 'precio', valor: cambio.precioConDescuento!, desde: cambio.desde, hasta: cambio.hasta });
+        } catch (error: any) {
+            throw new BadRequestException(error.message);
+        }
+    }
+    const pedido = nuevo ? { salePrice: nuevo.salePrice, porcentaje: nuevo.porcentaje, desde: nuevo.desde, hasta: nuevo.hasta } : { quitar: true };
+    const r: any = await servicios.sync.setPromo(
+        scope(a),
+        cambio.id,
+        { salePrice: nuevo?.salePrice ?? null, saleStartDate: nuevo?.desde ?? null, saleEndDate: nuevo?.hasta ?? null },
+        { siempreRevision: true },
+    );
+    if (!activos.length) return { ...base, resultado: 'aplicado', pedido, detalle: 'No está en ningún canal: quedó guardado.' };
+
+    // Ripley puede no admitirlo (envío no habilitado, precio de lista menor): si no se creó ninguna solicitud, se dice por qué.
+    if (!r.pending) return { ...base, resultado: 'no se hizo', pedido, detalle: r.message };
+
+    const canales = [...new Set(activos.map((v) => v.marketplace))];
+    const avisos: string[] = [];
+    const conPrecioPropio = nuevo ? activos.filter((v) => v.precioPropio !== null) : [];
+    if (conPrecioPropio.length) avisos.push(`Tienen precio propio, revisa que el descuento tenga sentido allí: ${conPrecioPropio.map((v) => `${v.marketplace} (${v.precioPropio})`).join(', ')}.`);
+    if (nuevo && canales.includes('mercadolibre') && (nuevo.porcentaje < 5 || nuevo.porcentaje > 80)) avisos.push('Mercado Libre solo admite descuentos entre 5 % y 80 %.');
+    if (cambio.quitar && canales.includes('falabella')) avisos.push('Falabella no deja quitar un descuento desde Synkro: hay que quitarlo también en su Seller Center.');
+    return {
+        ...base,
+        resultado: 'pendiente de aprobación',
+        pedido,
+        solicitudes: r.pending,
+        canales,
+        detalle: 'Todavía NO cambió nada: una persona debe aprobarlo en Marketplaces → Revisión.',
+        // El mensaje de la app trae, además, lo que algún canal no aceptó.
+        nota: r.message,
+        ...(avisos.length ? { aviso: avisos.join(' ') } : {}),
+    };
+}
+
 /** Consultar lo subido con un enlace. No cambia nada, pero solo sirve a quien puede crear productos. */
 export const HERRAMIENTAS_DE_FOTOS: HerramientaMcp[] = [
     {
@@ -151,18 +230,32 @@ export const HERRAMIENTAS_DE_ESCRITURA: HerramientaDeEscritura[] = [
         async ejecutar(servicios, a, args) {
             const cambios: { id: string; price?: number; stock?: number }[] = args.cambios;
             if (cambios.some((c) => c.price === undefined && c.stock === undefined)) throw new BadRequestException('Cada cambio necesita price o stock.');
-            if (new Set(cambios.map((c) => c.id)).size !== cambios.length) throw new BadRequestException('Hay un producto repetido en la lista.');
-            const resultados: any[] = [];
-            // Uno por uno: el que falle no frena a los demás y se dice cuál fue.
-            for (const cambio of cambios) {
-                try {
-                    resultados.push(await cambiarInventario(servicios, a, cambio));
-                } catch (error: any) {
-                    if (!(error instanceof HttpException)) throw error;
-                    resultados.push({ id: cambio.id, resultado: 'no se hizo', detalle: error.message });
-                }
+            return { resultados: await unoPorUno(cambios, (c) => cambiarInventario(servicios, a, c)) };
+        },
+    },
+    {
+        name: 'cambiar_descuento',
+        title: 'Poner o quitar descuentos',
+        description: 'Pone o quita el precio con descuento de hasta 20 productos o variantes. Cada cambio lleva UNA de estas: precioConDescuento, porcentaje o quitar; al ponerlo, la fecha de fin (hasta) es obligatoria. Lo publicado queda PENDIENTE de aprobación en la app; lo que no está en ningún canal se guarda de inmediato. No inventes el precio ni las fechas: confírmalos con la persona antes de llamar.',
+        permiso: 'inventario.editar',
+        escribe: true,
+        input: {
+            cambios: z.array(z.object({
+                id: z.string().uuid().describe('El id del producto o de la variante.'),
+                precioConDescuento: z.number().positive().max(10_000_000).optional(),
+                porcentaje: z.number().positive().lt(100).optional().describe('Porcentaje a rebajar sobre el precio regular.'),
+                quitar: z.boolean().optional(),
+                desde: z.string().max(10).optional().describe('AAAA-MM-DD. Sin ella empieza hoy.'),
+                hasta: z.string().max(10).optional().describe('AAAA-MM-DD. Obligatoria al poner un descuento.'),
+            })).min(1).max(MAX_CAMBIOS_DE_INVENTARIO),
+        },
+        resumen: (x) => ({ productos: x.cambios.length, cambios: x.cambios }),
+        async ejecutar(servicios, a, args) {
+            const cambios: CambioDeDescuento[] = args.cambios;
+            if (cambios.some((c) => [c.precioConDescuento !== undefined, c.porcentaje !== undefined, c.quitar === true].filter(Boolean).length !== 1)) {
+                throw new BadRequestException('Cada cambio necesita exactamente una de: precioConDescuento, porcentaje o quitar.');
             }
-            return { resultados };
+            return { resultados: await unoPorUno(cambios, (c) => cambiarDescuento(servicios, a, c)) };
         },
     },
     {

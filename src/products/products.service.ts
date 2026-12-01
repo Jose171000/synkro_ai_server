@@ -680,6 +680,7 @@ export class ProductsService {
             name: product.name,
             sku: product.sku,
             price: product.price != null ? Number(product.price) : null,
+            salePrice: product.salePrice != null ? Number(product.salePrice) : null,
             stock: product.stock,
             vinculos: links.map((l) => ({
                 marketplace: l.marketplace,

@@ -1,6 +1,25 @@
 import { SyncService } from '../sync/sync.service';
 
 /** Lo que pide un asistente espera aprobación aunque la tienda tenga el modo revisión apagado. */
+describe('setPromo con siempreRevision', () => {
+    it('con el modo revisión apagado, crea la solicitud y no guarda ni envía nada', async () => {
+        const falso: any = {
+            findScopedProduct: jest.fn().mockResolvedValue({ id: 'p1', price: 100 }),
+            listingLinkRepository: { find: jest.fn().mockResolvedValue([{ marketplace: 'falabella', connection: { id: 'c1' } }]), count: jest.fn().mockResolvedValue(0) },
+            changeRequests: { isReviewMode: jest.fn().mockResolvedValue(false), createPromoRequest: jest.fn() },
+            enviarDescuentoGeneralARipley: jest.fn().mockResolvedValue({ enviados: 0, avisos: [] }),
+            productRepository: { save: jest.fn() },
+            syncQueue: { add: jest.fn() },
+        };
+        const r: any = await SyncService.prototype.setPromo.call(falso, { userId: 'u1', storeId: 's1' }, 'p1', { salePrice: 80, saleEndDate: '2099-12-31' }, { siempreRevision: true });
+        expect(r.pending).toBe(1);
+        expect(falso.changeRequests.createPromoRequest).toHaveBeenCalledTimes(1);
+        expect(falso.productRepository.save).not.toHaveBeenCalled();
+        expect(falso.syncQueue.add).not.toHaveBeenCalled();
+        expect(falso.enviarDescuentoGeneralARipley.mock.calls[0][3]).toBe(true);
+    });
+});
+
 describe('updateInventory con siempreRevision', () => {
     function montar(modoRevision: boolean) {
         const product = { id: 'p1', price: 10, stock: 5 };
