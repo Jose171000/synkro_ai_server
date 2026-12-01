@@ -9,12 +9,13 @@ import { ReportsController } from '../reports/reports.controller';
 import { EstrategiaController } from '../estrategia/estrategia.controller';
 import { PlanController } from '../estrategia/plan.controller';
 import { SolicitudesController } from '../estrategia/solicitudes.controller';
+import { EspacioController } from '../estrategia/espacio.controller';
 import { ReunionesController } from '../reuniones/reuniones.controller';
 import { TareasIaController } from '../tareas-ia/tareas-ia.controller';
 import { STORE_PERMISSION_KEY, STORE_ROLE_KEY, StoreAccessGuard } from './store-access.guard';
 import { esPermiso } from './permissions';
 
-const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController, ReunionesController, TareasIaController];
+const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController, EspacioController, ReunionesController, TareasIaController];
 const VERBOS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
 /** Cada ruta de la aplicación que depende de una tienda, con el guard de tienda y su permiso, según Nest. */
@@ -47,6 +48,12 @@ function rutasDeTienda() {
 const TABLA: Record<string, string> = {
     'Estrategia GET /estrategia/tareas': 'estrategia.ver',
     'Plan GET /estrategia/plan': 'estrategia.ver',
+    // Escribir exige además ser de la agencia o tener solicitudes.crear (se comprueba en el servicio).
+    'Espacio GET /estrategia/espacio/:projectId': 'estrategia.ver',
+    'Espacio POST /estrategia/espacio/:projectId/mensajes': 'estrategia.ver',
+    'Espacio DELETE /estrategia/espacio/:projectId/mensajes/:id': 'estrategia.ver',
+    'Espacio POST /estrategia/espacio/:projectId/documentos': 'estrategia.ver',
+    'Espacio DELETE /estrategia/espacio/:projectId/documentos/:id': 'estrategia.ver',
     'Solicitudes GET /estrategia/solicitudes': 'estrategia.ver',
     'Solicitudes POST /estrategia/solicitudes': 'solicitudes.crear',
     'Solicitudes POST /estrategia/solicitudes/chat': 'solicitudes.crear',
