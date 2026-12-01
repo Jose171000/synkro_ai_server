@@ -1,13 +1,19 @@
-import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
+import { MailService } from '../mail/mail.service';
+import { StoreAssignment } from '../stores/entities/store-assignment.entity';
+import { StoreMember } from '../stores/entities/store-member.entity';
 import { Store } from '../stores/entities/store.entity';
+import { permisosEfectivos } from '../stores/permissions';
 import { User } from '../users/entities/user.entity';
+import { UserRole } from '../users/user-role';
 import { StrategyDocument } from './entities/strategy-document.entity';
 import { StrategyPost } from './entities/strategy-post.entity';
 import { StrategyProject } from './entities/strategy-project.entity';
 import { EstrategiaService } from './estrategia.service';
-import { armarHilos, enlaceValido, MAXIMO_DE_DOCUMENTOS, MAXIMO_DE_MENSAJES, textoLimpio } from './espacio';
+import { armarHilos, enlaceValido, MAXIMO_DE_DOCUMENTOS, MAXIMO_DE_MENSAJES, textoLimpio, tocaAvisar } from './espacio';
+import { SolicitudesService } from './solicitudes.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const SOLO_CON_PERMISO = 'Tu rol no puede escribir aquí. Pídele al dueño de la tienda que lo habilite.';
@@ -17,13 +23,64 @@ const nombreDe = (u?: { name?: string; lastName?: string; email?: string } | nul
 /** El espacio de un proyecto: tablón de mensajes y documentos. Lo ven la agencia y el cliente; escribe la agencia o quien puede enviar solicitudes. */
 @Injectable()
 export class EspacioService {
+    private readonly logger = new Logger(EspacioService.name);
+    private readonly avisados = new Map<string, number>();
+
     constructor(
         @InjectRepository(StrategyPost) private readonly mensajes: Repository<StrategyPost>,
         @InjectRepository(StrategyDocument) private readonly documentos: Repository<StrategyDocument>,
         @InjectRepository(StrategyProject) private readonly proyectos: Repository<StrategyProject>,
         @InjectRepository(Store) private readonly stores: Repository<Store>,
         private readonly estrategia: EstrategiaService,
+        @Optional() @InjectRepository(StoreMember) private readonly miembros?: Repository<StoreMember>,
+        @Optional() @InjectRepository(StoreAssignment) private readonly asignaciones?: Repository<StoreAssignment>,
+        @Optional() @InjectRepository(User) private readonly usuarios?: Repository<User>,
+        @Optional() private readonly solicitudes?: SolicitudesService,
+        @Optional() private readonly mail?: MailService,
     ) { }
+
+    /** Los correos del cliente (con permiso de ver la estrategia) a quienes llega un mensaje del equipo. */
+    private async correosDelCliente(storeId: string, sinUsuarioId: string): Promise<string[]> {
+        if (!this.miembros || !this.asignaciones) return [];
+        const [miembros, aCargo] = await Promise.all([
+            this.miembros.find({ where: { store: { id: storeId } }, relations: { user: true, customRole: true } }),
+            this.asignaciones.find({ where: { store: { id: storeId } }, relations: { user: true } }),
+        ]);
+        const deSynkro = new Set(aCargo.map((a) => a.user.id));
+        return [...new Set(miembros
+            .filter((x) => x.user.id !== sinUsuarioId && x.user.role !== UserRole.ADMIN && !deSynkro.has(x.user.id) && x.user.isActive !== false && !!x.user.email && permisosEfectivos(x.role, x.customRole).includes('estrategia.ver'))
+            .map((x) => x.user.email.trim().toLowerCase()))];
+    }
+
+    /**
+     * Avisa por correo al otro lado de la conversación: el cliente si escribió el equipo, el equipo si escribió el cliente. Nunca frena
+     * ni deshace el mensaje, y no repite el aviso a la misma persona en el mismo proyecto antes de unos minutos.
+     */
+    private async avisarMensaje(storeId: string, proyecto: StrategyProject, userId: string, side: 'synkro' | 'cliente', titulo: string, cuerpo: string): Promise<void> {
+        try {
+            if (!this.mail) return;
+            const [store, autor] = await Promise.all([
+                this.stores.findOne({ where: { id: storeId }, select: { id: true, name: true } }),
+                this.usuarios?.findOne({ where: { id: userId }, select: { id: true, name: true, lastName: true, email: true } }),
+            ]);
+            const correos = side === 'synkro' ? await this.correosDelCliente(storeId, userId) : ((await this.solicitudes?.destinatarios(storeId, autor?.email ?? undefined)) ?? []);
+            const quien = nombreDe(autor) || (side === 'synkro' ? 'El equipo de Synkro' : 'El cliente');
+            for (const correo of correos) {
+                if (!tocaAvisar(this.avisados, `${proyecto.id}:${correo}`)) continue;
+                await this.mail.sendAvisoDeEstrategia(correo, {
+                    storeName: store?.name ?? 'una tienda',
+                    subject: `Nuevo mensaje en «${proyecto.name}»: ${titulo}`,
+                    heading: 'Nuevo mensaje',
+                    intro: `${quien} escribió en el proyecto «${proyecto.name}». Responde desde Estrategia → Proyectos → Espacio del proyecto.`,
+                    title: titulo,
+                    lines: [cuerpo.slice(0, 300)],
+                    comment: null,
+                }).catch((e) => this.logger.error(`No se pudo avisar a ${correo}: ${e?.message}`));
+            }
+        } catch (e: any) {
+            this.logger.error(`No se pudo avisar del mensaje: ${e?.message}`);
+        }
+    }
 
     /** El proyecto tiene que ser de esta tienda, y la tienda estar gestionada. */
     private async proyecto(storeId: string, projectId: string): Promise<StrategyProject> {
@@ -69,6 +126,7 @@ export class EspacioService {
         const title = parent ? null : textoLimpio(dto.title, 160);
         if (!parent && !title) throw new BadRequestException('Ponle un título al mensaje.');
         const guardado = await this.mensajes.save(this.mensajes.create({ store: { id: storeId } as Store, project: proyecto, parent, author: { id: userId } as User, side, title, body }));
+        void this.avisarMensaje(storeId, proyecto, userId, side, title ?? parent?.title ?? 'Respuesta', body);
         return { id: guardado.id };
     }
 

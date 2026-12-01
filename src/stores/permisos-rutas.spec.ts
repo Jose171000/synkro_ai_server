@@ -57,6 +57,8 @@ const TABLA: Record<string, string> = {
     'Solicitudes GET /estrategia/solicitudes': 'estrategia.ver',
     'Solicitudes POST /estrategia/solicitudes': 'solicitudes.crear',
     'Solicitudes POST /estrategia/solicitudes/chat': 'solicitudes.crear',
+    // Además exige ser de la agencia (se comprueba en el servicio).
+    'Solicitudes POST /estrategia/solicitudes/:id/convertir': 'estrategia.ver',
     'Reuniones GET /estrategia/reuniones': 'estrategia.ver',
     'Reuniones GET /estrategia/reuniones/realizadas': 'estrategia.ver',
     'Reuniones GET /estrategia/reuniones/:id/transcripcion': 'estrategia.ver',

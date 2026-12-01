@@ -75,3 +75,50 @@ describe('espacio del proyecto', () => {
         expect(guardados[0]).toMatchObject({ title: 'Guía de atributos', url: 'https://docs.google.com/d/1', side: 'synkro' });
     });
 });
+
+describe('correo al escribir en el tablón', () => {
+    const esperar = () => new Promise((r) => setImmediate(r));
+
+    function conCorreo(agencia: boolean) {
+        const enviados: any[] = [];
+        const mensajes: any = { findOne: async () => null, create: (x: any) => x, save: async (x: any) => ({ ...x, id: 'nuevo' }) };
+        const proyectos: any = { findOne: async () => ({ id: P, name: 'Catálogo' }) };
+        const stores: any = { findOne: async () => ({ id: 's1', name: 'Casa Norte' }) };
+        const estrategia: any = { exigirGestionada: async () => undefined, esAgencia: async () => agencia };
+        const miembros: any = {
+            find: async () => [
+                { role: 'owner', customRole: null, user: { id: 'cliente1', role: 'user', isActive: true, email: 'Jose@casa.pe' } },
+                { role: 'viewer', customRole: null, user: { id: 'cliente2', role: 'user', isActive: true, email: 'ana@casa.pe' } },
+                { role: 'owner', customRole: null, user: { id: 'agente', role: 'user', isActive: true, email: 'marta@synkro.pe' } },
+                { role: 'owner', customRole: null, user: { id: 'baja', role: 'user', isActive: false, email: 'baja@casa.pe' } },
+            ],
+        };
+        const asignaciones: any = { find: async () => [{ user: { id: 'agente' } }] };
+        const usuarios: any = { findOne: async ({ where }: any) => ({ id: where.id, name: 'Quien', lastName: 'Escribe', email: where.id === 'cliente1' ? 'jose@casa.pe' : 'marta@synkro.pe' }) };
+        const solicitudes: any = { destinatarios: async (_s: string, sin?: string) => ['equipo@synkro.pe', 'marta@synkro.pe'].filter((c) => c !== sin) };
+        const mail: any = { sendAvisoDeEstrategia: async (correo: string, datos: any) => { enviados.push({ correo, datos }); } };
+        return { servicio: new EspacioService(mensajes, {} as any, proyectos, stores, estrategia, miembros, asignaciones, usuarios, solicitudes, mail), enviados };
+    }
+
+    it('si escribe el equipo, avisa a las personas del cliente (no a la agencia, ni a quien está dado de baja)', async () => {
+        const { servicio, enviados } = conCorreo(true);
+        await servicio.escribir('agente', 's1', P, { title: 'Lote 2', body: 'Ya está listo para revisar' }, []);
+        await esperar();
+        expect(enviados.map((e) => e.correo).sort()).toEqual(['ana@casa.pe', 'jose@casa.pe']);
+        expect(enviados[0].datos).toMatchObject({ heading: 'Nuevo mensaje', subject: expect.stringContaining('Lote 2'), lines: ['Ya está listo para revisar'] });
+    });
+
+    it('si escribe el cliente, avisa al equipo de Synkro y no a quien escribió', async () => {
+        const { servicio, enviados } = conCorreo(false);
+        await servicio.escribir('cliente1', 's1', P, { title: 'Duda', body: '¿Cuándo?' }, ['solicitudes.crear']);
+        await esperar();
+        expect(enviados.map((e) => e.correo).sort()).toEqual(['equipo@synkro.pe', 'marta@synkro.pe']);
+    });
+
+    it('un error al enviar el correo no deshace el mensaje', async () => {
+        const { servicio } = conCorreo(true);
+        (servicio as any).mail = { sendAvisoDeEstrategia: async () => { throw new Error('sin red'); } };
+        await expect(servicio.escribir('agente', 's1', P, { title: 'Hola', body: 'x' }, [])).resolves.toEqual({ id: 'nuevo' });
+        await esperar();
+    });
+});

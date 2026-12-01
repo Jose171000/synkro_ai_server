@@ -20,6 +20,20 @@ export function enlaceValido(texto: string | undefined | null): string | null {
 /** Texto sin espacios de sobra, o null si queda vacío. */
 export const textoLimpio = (t: string | undefined | null, maximo: number): string | null => (t ?? '').replace(/\r\n/g, '\n').trim().slice(0, maximo) || null;
 
+/** Cada cuánto se avisa a una misma persona de mensajes nuevos en un mismo proyecto: una conversación no llena su bandeja. */
+export const MINUTOS_ENTRE_AVISOS = 10;
+
+/** ¿Toca avisar? Guarda la hora del último aviso en el mapa que se le pasa. */
+export function tocaAvisar(ultimos: Map<string, number>, clave: string, ahora = Date.now()): boolean {
+    const espera = MINUTOS_ENTRE_AVISOS * 60 * 1000;
+    const antes = ultimos.get(clave);
+    if (antes !== undefined && ahora - antes < espera) return false;
+    ultimos.set(clave, ahora);
+    // El mapa no crece sin fin: se olvidan los avisos viejos.
+    if (ultimos.size > 2000) for (const [k, v] of ultimos) if (ahora - v >= espera) ultimos.delete(k);
+    return true;
+}
+
 export interface MensajeCrudo {
     id: string;
     parentId: string | null;

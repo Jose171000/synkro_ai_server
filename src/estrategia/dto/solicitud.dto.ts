@@ -1,6 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, IsUUID, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { ESTADOS_DE_SOLICITUD, TIPOS_GESTIONADA, TIPOS_SOLO_SYNC, URGENCIAS } from '../entities/strategy-request.entity';
 import type { EstadoDeSolicitud, Urgencia } from '../entities/strategy-request.entity';
 
@@ -65,6 +65,12 @@ export class ChatDeSolicitudDto {
     @IsOptional()
     @IsObject()
     datos?: Record<string, unknown>;
+}
+
+export class ConvertirSolicitudDto {
+    @ApiProperty({ description: 'El proyecto de la tienda al que pasa el pendiente de la solicitud' })
+    @IsUUID()
+    projectId: string;
 }
 
 export class ResponderSolicitudDto {

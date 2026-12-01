@@ -6,7 +6,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RequireSection, SectionAccessGuard } from '../common/guards/section-access.guard';
 import { RequirePermission, StoreAccessGuard } from '../stores/store-access.guard';
 import { UserRole } from '../users/user-role';
-import { ChatDeSolicitudDto, CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
+import { ChatDeSolicitudDto, ConvertirSolicitudDto, CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
 import { SolicitudesService } from './solicitudes.service';
 
 /** Solicitudes de la tienda activa, gestionada o de solo sincronización. */
@@ -23,6 +23,13 @@ export class SolicitudesController {
     @ApiOperation({ summary: 'Solicitudes de la tienda y los tipos que puede pedir' })
     listar(@Req() req) {
         return this.solicitudes.listar(req.store.storeId);
+    }
+
+    @Post(':id/convertir')
+    @RequirePermission('estrategia.ver')
+    @ApiOperation({ summary: 'Pasa el pendiente de una solicitud a un proyecto (solo la agencia)' })
+    convertir(@Param('id') id: string, @Body() dto: ConvertirSolicitudDto, @Req() req) {
+        return this.solicitudes.convertir(req.user.id, req.store.storeId, id, dto.projectId);
     }
 
     @Post('chat')

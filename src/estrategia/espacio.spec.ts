@@ -1,4 +1,4 @@
-import { armarHilos, enlaceValido, textoLimpio } from './espacio';
+import { armarHilos, enlaceValido, textoLimpio, tocaAvisar } from './espacio';
 
 const fila = (id: string, extra: Partial<Parameters<typeof armarHilos>[0][number]> = {}) => ({
     id, parentId: null, title: null, body: id, authorId: 'u1', authorName: 'Ana', authorSide: 'synkro' as const, createdAt: new Date('2026-12-01T10:00:00Z'), ...extra,
@@ -48,5 +48,17 @@ describe('hilos del tablón', () => {
         expect(comoU1.find((h) => h.id === 'b')!.puedeBorrar).toBe(false);
         expect(comoU1.find((h) => h.id === 'a')!.respuestas.map((r) => r.puedeBorrar)).toEqual([false, true]);
         expect(armarHilos(filas, 'otro', true).every((h) => h.puedeBorrar)).toBe(true);
+    });
+});
+
+describe('avisos de mensajes nuevos', () => {
+    it('no repite el aviso a la misma persona antes de unos minutos, pero sí a otra o después', () => {
+        const mapa = new Map<string, number>();
+        const t0 = Date.parse('2026-12-01T10:00:00Z');
+        expect(tocaAvisar(mapa, 'p1:ana@x.pe', t0)).toBe(true);
+        expect(tocaAvisar(mapa, 'p1:ana@x.pe', t0 + 5 * 60 * 1000)).toBe(false);
+        expect(tocaAvisar(mapa, 'p1:luis@x.pe', t0 + 5 * 60 * 1000)).toBe(true);
+        expect(tocaAvisar(mapa, 'p2:ana@x.pe', t0 + 5 * 60 * 1000)).toBe(true);
+        expect(tocaAvisar(mapa, 'p1:ana@x.pe', t0 + 11 * 60 * 1000)).toBe(true);
     });
 });

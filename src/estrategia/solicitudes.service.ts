@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
 import { MailService } from '../mail/mail.service';
@@ -10,6 +10,7 @@ import { CAMPOS_POR_TIPO, CANALES_DE_SOLICITUD, camposQueFaltan, describirDatos,
 import { ChatDeSolicitudDto, CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
 import { SolicitudIa } from './solicitud-ia';
 import { StrategyRequest, TIPOS_GESTIONADA, TIPOS_SOLO_SYNC } from './entities/strategy-request.entity';
+import { StrategyProject } from './entities/strategy-project.entity';
 import { StrategyTask } from './entities/strategy-task.entity';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -39,6 +40,7 @@ export class SolicitudesService {
         @InjectRepository(Store) private readonly stores: Repository<Store>,
         @InjectRepository(StoreAssignment) private readonly asignaciones: Repository<StoreAssignment>,
         @InjectRepository(User) private readonly users: Repository<User>,
+        @InjectRepository(StrategyProject) private readonly proyectos: Repository<StrategyProject>,
         private readonly mail: MailService,
         // Sin la IA no hay chat, pero el formulario sigue funcionando (y las pruebas arman el servicio sin ella).
         @Optional() private readonly ia?: SolicitudIa,
@@ -67,12 +69,14 @@ export class SolicitudesService {
             createdBy: nombreDe(s.createdBy),
             createdAt: s.createdAt,
             closedAt: s.closedAt,
+            // El pendiente que nació de la solicitud y en qué proyecto está (si cargó la relación).
+            task: s.task ? { id: s.task.id, projectId: s.task.project?.id ?? null, projectName: s.task.project?.name ?? null } : null,
         };
     }
 
     async listar(storeId: string) {
         const store = await this.tienda(storeId);
-        const filas = await this.solicitudes.find({ where: { store: { id: storeId } }, relations: { createdBy: true }, order: { createdAt: 'DESC' }, take: 100 });
+        const filas = await this.solicitudes.find({ where: { store: { id: storeId } }, relations: { createdBy: true, task: { project: true } }, order: { createdAt: 'DESC' }, take: 100 });
         return {
             managed: store.managed,
             tipos: store.managed ? TIPOS_GESTIONADA : TIPOS_SOLO_SYNC,
@@ -81,6 +85,25 @@ export class SolicitudesService {
             canales: CANALES_DE_SOLICITUD,
             solicitudes: filas.map((s) => this.vista(s)),
         };
+    }
+
+    /**
+     * La agencia pasa el pendiente de una solicitud a un proyecto de la tienda (nace sin proyecto). Es el mismo pendiente: avanza con el
+     * proyecto y al quedar listo cierra la solicitud como siempre.
+     */
+    async convertir(userId: string, storeId: string, id: string, projectId: string) {
+        const store = await this.tienda(storeId);
+        if (!store.managed) throw new BadRequestException('Esta tienda no está en gestión: no tiene proyectos.');
+        const admin = (await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } }))?.role === UserRole.ADMIN;
+        if (!admin && !(await this.asignaciones.exist({ where: { store: { id: storeId }, user: { id: userId } } }))) throw new ForbiddenException('Solo el equipo de Synkro puede pasar una solicitud a un proyecto.');
+        const s = UUID.test(id ?? '') ? await this.solicitudes.findOne({ where: { id, store: { id: storeId } }, relations: { createdBy: true, task: { project: true } } }) : null;
+        if (!s) throw new NotFoundException('Solicitud no encontrada.');
+        if (!s.task) throw new BadRequestException('Esta solicitud no tiene un pendiente que pasar al proyecto.');
+        const proyecto = UUID.test(projectId ?? '') ? await this.proyectos.findOne({ where: { id: projectId, store: { id: storeId } } }) : null;
+        if (!proyecto) throw new BadRequestException('Ese proyecto no es de esta tienda.');
+        await this.tareas.update({ id: s.task.id }, { project: { id: proyecto.id } as StrategyProject });
+        s.task.project = proyecto;
+        return this.vista(s);
     }
 
     /** Superadmins, responsables de la tienda y el buzón del equipo; sin repetidos y sin quien la envía. */
