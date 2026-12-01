@@ -11,10 +11,12 @@ import { AccesoMcp, ApiKeysService } from './api-keys.service';
 import { ProductGroupsService } from '../products/product-groups.service';
 import { UploadService } from '../upload/upload.service';
 import { aTexto, HERRAMIENTAS, HerramientaMcp, ServiciosMcp } from './mcp-tools';
-import { HERRAMIENTAS_DE_ESCRITURA, HERRAMIENTAS_DE_FOTOS, HerramientaDeEscritura } from './mcp-write-tools';
+import { HERRAMIENTAS_DE_CANALES, HERRAMIENTAS_DE_ESCRITURA, HERRAMIENTAS_DE_FOTOS, HerramientaDeEscritura } from './mcp-write-tools';
 import { SubidaDeFotosService } from './subida-fotos.service';
 import { SyncService } from '../sync/sync.service';
 import { McpEscriturasService } from './mcp-escrituras.service';
+import { ListingActionsService } from '../sync/listing-actions.service';
+import { PublicacionMasivaService } from '../sync/publicacion-masiva.service';
 
 /** La clave que llega como `Authorization: Bearer syk_...`. */
 export function claveDeLaCabecera(cabecera: string | undefined): string | undefined {
@@ -24,7 +26,7 @@ export function claveDeLaCabecera(cabecera: string | undefined): string | undefi
 
 /** Las herramientas que esta clave puede usar: solo las de permisos que tiene, para que el modelo no vea ni intente el resto. */
 export const herramientasPermitidas = (acceso: Pick<AccesoMcp, 'permissions'>): HerramientaMcp[] =>
-    [...HERRAMIENTAS, ...HERRAMIENTAS_DE_FOTOS, ...HERRAMIENTAS_DE_ESCRITURA].filter((h) => acceso.permissions.includes(h.permiso));
+    [...HERRAMIENTAS, ...HERRAMIENTAS_DE_FOTOS, ...HERRAMIENTAS_DE_CANALES, ...HERRAMIENTAS_DE_ESCRITURA].filter((h) => acceso.permissions.includes(h.permiso));
 
 const esDeEscritura = (h: HerramientaMcp): h is HerramientaDeEscritura => (h as HerramientaDeEscritura).escribe === true;
 
@@ -47,8 +49,10 @@ export class McpService {
         private readonly escrituras: McpEscriturasService,
         fotos: SubidaDeFotosService,
         sync: SyncService,
+        canales: ListingActionsService,
+        publicacion: PublicacionMasivaService,
     ) {
-        this.servicios = { products, orders, overview, dashboard, reports, changes, groups, upload, fotos, sync };
+        this.servicios = { products, orders, overview, dashboard, reports, changes, groups, upload, fotos, sync, canales, publicacion };
     }
 
     autenticar(cabecera: string | undefined) {

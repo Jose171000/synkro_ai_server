@@ -12,13 +12,14 @@ import { esPermisoPlataforma, PERMISOS_PLATAFORMA, PERMISOS_PLATAFORMA_POR_DEFEC
 
 /**
  * Lo único que una clave del MCP de tienda puede llevar. Escrituras: `productos.editar` (crear productos y editar los que no
- * están en ningún canal) e `inventario.editar` (precio y stock; lo publicado queda pendiente de aprobación). Ninguna clave
- * puede publicar, aprobar ni borrar (docs/mcp.md).
+ * están en ningún canal), `inventario.editar` (precio, stock y descuentos; lo publicado queda pendiente de aprobación) y
+ * `canales.publicar` (ver qué falta para publicar, pausar y reanudar; NO publica). Ninguna clave puede publicar, aprobar ni
+ * borrar (docs/mcp.md).
  */
-export const PERMISOS_MCP: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'ventas.contacto', 'analiticas.ver', 'costos.ver', 'productos.editar', 'inventario.editar'];
+export const PERMISOS_MCP: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'ventas.contacto', 'analiticas.ver', 'costos.ver', 'productos.editar', 'inventario.editar', 'canales.publicar'];
 
 /** La sección de la app que quien creó la clave debe conservar para que esta pueda escribir, como en la app. */
-const SECCION_DE_ESCRITURA: Partial<Record<Permiso, AppSection>> = { 'productos.editar': 'products', 'inventario.editar': 'marketplaces' };
+const SECCION_DE_ESCRITURA: Partial<Record<Permiso, AppSection>> = { 'productos.editar': 'products', 'inventario.editar': 'marketplaces', 'canales.publicar': 'marketplaces' };
 
 /** Lo que lleva una clave de tienda si no se dice otra cosa: solo lectura, sin datos de contacto de clientes ni costos. */
 export const PERMISOS_MCP_POR_DEFECTO: readonly Permiso[] = ['productos.ver', 'canales.ver', 'ventas.ver', 'analiticas.ver'];

@@ -5,11 +5,11 @@ import { PERMISOS } from '../stores/permissions';
 const TODOS = [...PERMISOS];
 
 describe('permisos de una clave del MCP', () => {
-    it('de escritura solo permite productos e inventario', () => {
-        for (const p of ['canales.publicar', 'cambios.aprobar', 'productos.eliminar']) {
+    it('de escritura solo permite productos, inventario y pausar canales', () => {
+        for (const p of ['cambios.aprobar', 'productos.eliminar', 'canales.conectar']) {
             expect(() => permisosParaClave([p], TODOS)).toThrow(BadRequestException);
         }
-        expect(PERMISOS_MCP.filter((p) => !p.endsWith('.ver') && p !== 'ventas.contacto')).toEqual(['productos.editar', 'inventario.editar']);
+        expect(PERMISOS_MCP.filter((p) => !p.endsWith('.ver') && p !== 'ventas.contacto')).toEqual(['productos.editar', 'inventario.editar', 'canales.publicar']);
     });
 
     it('por defecto no lleva contacto de clientes ni costos', () => {
@@ -32,10 +32,10 @@ describe('permisos de una clave del MCP', () => {
         expect(() => permisosParaClave('productos.ver', TODOS)).toThrow(BadRequestException);
     });
 
-    it('los permisos efectivos son la intersección con los de quien la creó, siempre de lectura', () => {
+    it('los permisos efectivos son la intersección con los de quien la creó, sin los permisos que ninguna clave puede llevar', () => {
         expect(permisosEfectivosDeClave(['productos.ver', 'ventas.ver'], ['productos.ver'])).toEqual(['productos.ver']);
         // Aunque una fila guardada llevara un permiso de escritura, nunca llega a ser efectivo.
-        expect(permisosEfectivosDeClave(['productos.ver', 'cambios.aprobar', 'canales.publicar'], TODOS)).toEqual(['productos.ver']);
+        expect(permisosEfectivosDeClave(['productos.ver', 'cambios.aprobar', 'canales.conectar'], TODOS)).toEqual(['productos.ver']);
     });
 });
 
@@ -116,10 +116,12 @@ describe('ApiKeysService.autenticar', () => {
     it.each([
         ['con la sección Marketplaces', ['marketplaces'], true],
         ['sin la sección Marketplaces', ['products'], false],
-    ])('cambiar inventario exige que su creador siga %s', async (_n, allowedSections, puede) => {
+    ])('cambiar inventario y pausar canales exigen que su creador siga %s', async (_n, allowedSections, puede) => {
         const { servicio } = montar({ fila: fila({ permissions: ['productos.ver', 'inventario.editar'] }), usuario: { role: 'user', allowedSections, isActive: true } });
         const a = await servicio.autenticar(CLAVE);
         expect(a.permissions.includes('inventario.editar')).toBe(puede);
+        const c = montar({ fila: fila({ permissions: ['productos.ver', 'canales.publicar'] }), usuario: { role: 'user', allowedSections, isActive: true } });
+        expect((await c.servicio.autenticar(CLAVE)).permissions.includes('canales.publicar')).toBe(puede);
     });
 
     it('acepta una clave válida y devuelve la tienda y los permisos efectivos', async () => {

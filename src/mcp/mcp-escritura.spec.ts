@@ -6,7 +6,7 @@ import { PERMISOS_MCP, PERMISOS_MCP_POR_DEFECTO } from './api-keys.service';
 import { descargarImagenes, enlaceDeImagen, esDireccionPublica } from './imagenes-seguras';
 import { MAX_ESCRITURAS_POR_HORA, MAX_IA_POR_DIA, McpEscriturasService } from './mcp-escrituras.service';
 import { HERRAMIENTAS } from './mcp-tools';
-import { HERRAMIENTAS_DE_ESCRITURA } from './mcp-write-tools';
+import { HERRAMIENTAS_DE_CANALES, HERRAMIENTAS_DE_ESCRITURA } from './mcp-write-tools';
 import { McpService } from './mcp.service';
 import { HERRAMIENTAS_DE_TIENDA_EN_PLATAFORMA } from './platform-tools';
 
@@ -119,14 +119,15 @@ describe('fotos por enlace', () => {
 
 describe('herramientas de escritura', () => {
     it('cada una exige su permiso de escritura, ninguno va por defecto, y ninguna está en el MCP de plataforma', () => {
-        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'cambiar_descuento', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
+        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'cambiar_descuento', 'pausar_publicaciones', 'reanudar_publicaciones', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
         for (const h of HERRAMIENTAS_DE_ESCRITURA) {
-            expect(h.permiso).toBe(['cambiar_precio_y_stock', 'cambiar_descuento'].includes(h.name) ? 'inventario.editar' : 'productos.editar');
+            expect(h.permiso).toBe(['cambiar_precio_y_stock', 'cambiar_descuento'].includes(h.name) ? 'inventario.editar' : ['pausar_publicaciones', 'reanudar_publicaciones'].includes(h.name) ? 'canales.publicar' : 'productos.editar');
             expect(h.escribe).toBe(true);
         }
         expect(PERMISOS_MCP).toContain('productos.editar');
         expect(PERMISOS_MCP_POR_DEFECTO).not.toContain('productos.editar');
         expect(PERMISOS_MCP_POR_DEFECTO).not.toContain('inventario.editar');
+        expect(PERMISOS_MCP_POR_DEFECTO).not.toContain('canales.publicar');
         expect(PERMISOS_MCP).not.toContain('cambios.aprobar');
         const dePlataforma = HERRAMIENTAS_DE_TIENDA_EN_PLATAFORMA.map((h) => h.original);
         expect(dePlataforma).toEqual(HERRAMIENTAS);
@@ -136,7 +137,7 @@ describe('herramientas de escritura', () => {
     async function conectar(permissions: string[], servicios: any) {
         const redis = redisFalso();
         const registro = registroFalso();
-        const mcp = new McpService({} as any, servicios.products, {} as any, {} as any, {} as any, {} as any, {} as any, servicios.groups, servicios.upload, new McpEscriturasService(redis as any, registro as any), servicios.fotos ?? ({ yaSubidas: async () => new Set() } as any), servicios.sync);
+        const mcp = new McpService({} as any, servicios.products, {} as any, {} as any, {} as any, {} as any, {} as any, servicios.groups, servicios.upload, new McpEscriturasService(redis as any, registro as any), servicios.fotos ?? ({ yaSubidas: async () => new Set() } as any), servicios.sync, servicios.canales, servicios.publicacion);
         const [a, b] = InMemoryTransport.createLinkedPair();
         await mcp.crearServidor({ ...acceso, permissions }).connect(a);
         const cliente = new Client({ name: 'test', version: '1' });
@@ -308,6 +309,87 @@ describe('herramientas de escritura', () => {
             const { r, setPromo } = await llamar([vinculo()], cambio);
             expect(r.isError).toBe(true);
             expect(setPromo).not.toHaveBeenCalled();
+        });
+    });
+
+    describe('pausar, reanudar y vista previa', () => {
+        const ID = '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d70';
+        const montar = (respuesta: any) => {
+            const ejecutarPorCanal = typeof respuesta === 'function' ? jest.fn(respuesta) : jest.fn().mockResolvedValue(respuesta);
+            const products = { estadoParaCambiarInventario: jest.fn().mockResolvedValue({ name: 'X', sku: 'S', vinculos: [] }) };
+            return { ejecutarPorCanal, servicios: { products, canales: { ejecutarPorCanal } } };
+        };
+        const llamar = async (nombre: string, servicios: any, args: any, permisos = ['canales.publicar']) => {
+            const { cliente, registro } = await conectar(permisos, servicios);
+            const r: any = await cliente.callTool({ name: nombre, arguments: args });
+            return { r, registro, datos: r.isError ? null : JSON.parse(texto(r)) };
+        };
+        const ok = (marketplace: string, account = 'Cuenta') => ({ linkId: 'l', marketplace, connectionId: 'c', account, ok: true, message: 'ok' });
+
+        it('pausa con el permiso de canales, al momento, y deja registro', async () => {
+            const { ejecutarPorCanal, servicios } = montar({ results: [ok('falabella'), ok('mercadolibre')], message: 'Pausado en Falabella, Mercado Libre.' });
+            const { datos, registro } = await llamar('pausar_publicaciones', servicios, { ids: [ID], canal: 'falabella', todasLasVariantes: true });
+            expect(ejecutarPorCanal).toHaveBeenCalledWith({ userId: 'u1', storeId: 's1' }, ID, 'pause', { marketplace: 'falabella', grupo: true });
+            expect(datos.resultados[0]).toMatchObject({ resultado: 'hecho', sku: 'S', canales: [{ canal: 'falabella', hechas: 1 }, { canal: 'mercadolibre', hechas: 1 }] });
+            expect(registro.filas[0].resumen).toMatchObject({ accion: 'pause', productos: 1, ids: [ID], canal: 'falabella' });
+        });
+
+        it('reanudar usa la acción contraria y resume muchas variantes en una fila por cuenta', async () => {
+            const muchas = Array.from({ length: 30 }, () => ok('falabella'));
+            const { ejecutarPorCanal, servicios } = montar({ results: muchas, message: 'Reanudado.' });
+            const { datos } = await llamar('reanudar_publicaciones', servicios, { ids: [ID] });
+            expect(ejecutarPorCanal.mock.calls[0][2]).toBe('resume');
+            expect(datos.resultados[0].canales).toEqual([{ canal: 'falabella', cuenta: 'Cuenta', hechas: 30, fallos: 0 }]);
+        });
+
+        it('si un canal falla lo dice, y lo que no se pudo no cuenta como hecho', async () => {
+            const { servicios } = montar({ results: [ok('falabella'), { ...ok('ripley'), ok: false, message: 'Ripley no responde' }], message: 'Pausado en 1 de 2 canales.' });
+            const { datos } = await llamar('pausar_publicaciones', servicios, { ids: [ID] });
+            expect(datos.resultados[0]).toMatchObject({ resultado: 'parcial' });
+            expect(datos.resultados[0].canales.find((c: any) => c.canal === 'ripley')).toMatchObject({ fallos: 1, mensaje: 'Ripley no responde' });
+        });
+
+        it('un producto que no admite la acción no frena a los demás', async () => {
+            const OTRO = '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d71';
+            const { BadRequestException } = jest.requireActual('@nestjs/common');
+            const { servicios } = montar(async (_s: any, id: string) => {
+                if (id === ID) throw new BadRequestException('Ninguna publicación activa de este producto se puede pausar.');
+                return { results: [ok('falabella')], message: 'Pausado.' };
+            });
+            const { datos } = await llamar('pausar_publicaciones', servicios, { ids: [ID, OTRO] });
+            expect(datos.resultados.map((x: any) => x.resultado)).toEqual(['no se hizo', 'hecho']);
+        });
+
+        it.each([
+            ['sin ids', { ids: [] }],
+            ['más de 20', { ids: Array.from({ length: 21 }, (_, i) => `3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d${10 + i}`) }],
+            ['un canal que no existe', { ids: [ID], canal: 'amazon' }],
+            ['un producto repetido', { ids: [ID, ID] }],
+        ])('rechaza pausar %s', async (_n, args) => {
+            const { ejecutarPorCanal, servicios } = montar({ results: [], message: '' });
+            const { r } = await llamar('pausar_publicaciones', servicios, args);
+            expect(r.isError).toBe(true);
+            expect(ejecutarPorCanal).not.toHaveBeenCalled();
+        });
+
+        it('una clave sin el permiso no las ve ni las puede llamar; y ninguna herramienta publica', async () => {
+            const { ejecutarPorCanal, servicios } = montar({ results: [ok('falabella')], message: '' });
+            const { r } = await llamar('pausar_publicaciones', servicios, { ids: [ID] }, ['inventario.editar', 'canales.ver']);
+            expect(r.isError).toBe(true);
+            expect(ejecutarPorCanal).not.toHaveBeenCalled();
+            const nombres = [...HERRAMIENTAS_DE_ESCRITURA, ...HERRAMIENTAS_DE_CANALES].map((h) => h.name);
+            expect(nombres.filter((n) => /publicar_|^publicar|quitar|eliminar|borrar|aprobar/.test(n))).toEqual([]);
+        });
+
+        it('la vista previa solo lee y resume por cuenta lo que falta', async () => {
+            const vista = jest.fn().mockResolvedValue({
+                cuentas: [{ id: 'c1', marketplace: 'falabella', canal: 'Falabella', cuenta: 'Mi cuenta', soportada: true, motivoNoDisponible: null, faltan: 1, listos: 0 }],
+                productos: [{ productId: ID, etiqueta: 'Mochila', variantes: 1, cuentas: { c1: { estado: 'incompleto', enProceso: 0, incompletas: [{ sku: 'S1', motivos: ['sin fotos'] }] } } }],
+                maximo: 25,
+            });
+            const { datos } = await llamar('vista_previa_de_publicacion', { publicacion: { vista } }, { ids: [ID] });
+            expect(vista).toHaveBeenCalledWith({ userId: 'u1', storeId: 's1' }, [ID]);
+            expect(datos.productos[0].cuentas[0]).toMatchObject({ canal: 'Falabella', estado: 'incompleto', falta: ['S1: sin fotos'] });
         });
     });
 

@@ -11,6 +11,8 @@ import type { ProductGroupsService } from '../products/product-groups.service';
 import type { UploadService } from '../upload/upload.service';
 import type { SubidaDeFotosService } from './subida-fotos.service';
 import type { SyncService } from '../sync/sync.service';
+import type { ListingActionsService } from '../sync/listing-actions.service';
+import type { PublicacionMasivaService } from '../sync/publicacion-masiva.service';
 
 /** Los servicios que usan las herramientas: los mismos que usa la app, sin copias. */
 export interface ServiciosMcp {
@@ -25,6 +27,9 @@ export interface ServiciosMcp {
     upload: UploadService;
     fotos: SubidaDeFotosService;
     sync: SyncService;
+    /** Pausar y reanudar en los canales, y la vista previa de publicar. */
+    canales: ListingActionsService;
+    publicacion: PublicacionMasivaService;
 }
 
 /**

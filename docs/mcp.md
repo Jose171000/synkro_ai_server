@@ -1,7 +1,7 @@
 # MCP de Synkro
 
 Un servidor MCP dentro de la misma app: un asistente (Claude Desktop, Claude Code, Cursor…) puede **consultar** una tienda de Synkro y, si la clave lo permite, **crear productos**.
-Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios de precio y stock de lo publicado esperan aprobación.
+Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios de precio, stock y descuento de lo publicado esperan aprobación, y pausar o reanudar actúa al momento (reversible).
 
 ## Estado
 
@@ -13,7 +13,8 @@ Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios 
 | 2b | Subir fotos desde el celular o la PC con un enlace de un solo uso | **Hecha** (probada el 2026-11-28) |
 | 3 | Precio y stock, dejando lo publicado pendiente de aprobación | **Hecha** (probada en producción el 2026-11-29) |
 | 3b | Poner y quitar descuentos, con la misma aprobación | **Hecha** (falta probarla con una clave real) |
-| 4 | Canales: publicar y pausar, con vista previa y confirmación | Pendiente |
+| 4a | Canales: ver qué falta para publicar, pausar y reanudar | **Hecha** (falta probarla con una clave real) |
+| 4b | Canales: publicar, pidiéndolo y aprobándolo una persona en la app | Pendiente (se diseña antes de escribirla) |
 | 5 | Gestión: ventas manuales, CRM, cobros, registros | Pendiente |
 | — | OAuth (conectar con un clic, sin copiar claves) | Opcional |
 
@@ -44,7 +45,7 @@ Las gestiona **solo el dueño** de la tienda (se comprueba por rol, como el equi
 Reglas (`src/mcp/api-keys.service.ts`, fijadas con pruebas):
 
 * Se guarda solo el hash. El prefijo (`syk_` + 8 caracteres) sirve para reconocerla en la lista.
-* **Permisos posibles:** `productos.ver`, `canales.ver`, `ventas.ver`, `ventas.contacto`, `analiticas.ver`, `costos.ver` y dos escrituras, `productos.editar` e `inventario.editar`. El resto se rechaza al crearla.
+* **Permisos posibles:** `productos.ver`, `canales.ver`, `ventas.ver`, `ventas.contacto`, `analiticas.ver`, `costos.ver` y tres de cambio, `productos.editar`, `inventario.editar` y `canales.publicar` (solo pausar y reanudar). El resto se rechaza al crearla.
 * **Por defecto** lleva `productos.ver`, `canales.ver`, `ventas.ver` y `analiticas.ver`: **sin datos de contacto de clientes ni costos**; hay que pedirlos a propósito.
 * No se le pueden dar permisos que quien la crea no tenga. Lo que falta para un permiso (`ventas.contacto` necesita `ventas.ver`) se agrega solo.
 * **Techo = su creador:** en cada llamada se vuelve a comprobar a quien la creó. Si lo sacan de la tienda o le bajan el rol, la clave pierde poder al instante.
@@ -111,6 +112,22 @@ ver_fotos_subidas(subidaId) → direcciones → crear_producto
 * Si ningún canal admite la solicitud (p. ej. Ripley sin el envío de precios habilitado), responde «no se hizo» con el motivo.
 * Avisa de las cuentas con precio propio, de los límites de Mercado Libre (5–80 %) y de que Falabella no deja quitar un descuento desde Synkro.
 * Usa `SyncService.setPromo` con `siempreRevision`.
+
+## Canales (fase 4a)
+
+Con el permiso `canales.publicar` (no va por defecto; quien creó la clave debe conservar la sección Marketplaces). En el MCP solo sirve para esto: **ninguna herramienta publica ni quita nada de un canal**.
+
+| Herramienta | Qué hace |
+|---|---|
+| `vista_previa_de_publicacion` | Solo lee: por cuenta conectada, qué productos están publicados, en proceso, listos o incompletos (y por qué). Hasta 25 productos; un grupo de variantes cuenta como uno |
+| `pausar_publicaciones` | Saca de la venta **al momento**, en un canal o en todos. Hasta 20 productos por llamada; `todasLasVariantes` para el grupo entero |
+| `reanudar_publicaciones` | Lo vuelve a poner a la venta, al momento |
+
+* Pausar en Falabella y Ripley deja el stock en 0; en Mercado Libre pausa la publicación; en WooCommerce la oculta. Es reversible.
+* Solo toca publicaciones de esta tienda en un estado que admita la acción; lo demás se dice por producto.
+* Cada llamada queda en el registro de cambios (`mcp_write_log`) con los ids y el canal.
+* Usa `ListingActionsService` (el mismo código que los botones de la app).
+* Quitar de un canal es definitivo en Mercado Libre: no se ofrece. Publicar llegará como solicitud que aprueba una persona (4b).
 
 ## Herramientas de lectura
 

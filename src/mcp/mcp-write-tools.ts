@@ -8,7 +8,8 @@ import type { HerramientaMcp, ServiciosMcp } from './mcp-tools';
 /**
  * Herramientas que CAMBIAN datos. Solo en el MCP de tienda (el de plataforma es de lectura), solo con claves que lleven el
  * permiso, y ninguna envía nada a un canal de venta por sí sola: crean productos, editan los que no están vinculados a ningún
- * canal, y los cambios de precio, stock y descuento de lo publicado quedan pendientes de que una persona los apruebe.
+ * canal, y los cambios de precio, stock y descuento de lo publicado quedan pendientes de que una persona los apruebe. Pausar y
+ * reanudar publicaciones actúa al momento (es reversible); publicar y quitar de un canal no se hacen desde aquí.
  */
 export interface HerramientaDeEscritura extends HerramientaMcp {
     escribe: true;
@@ -22,6 +23,8 @@ export const MAX_FOTOS_POR_PRODUCTO = 8;
 export const MAX_FOTOS_POR_LLAMADA = 30;
 export const MAX_VARIANTES_POR_LLAMADA = 50;
 export const MAX_CAMBIOS_DE_INVENTARIO = 20;
+export const MAX_PRODUCTOS_A_PAUSAR = 20;
+export const MAX_PRODUCTOS_EN_VISTA_PREVIA = 25;
 
 const texto = (max: number) => z.string().trim().min(1).max(max);
 const precio = z.number().min(0).max(10_000_000);
@@ -197,6 +200,84 @@ async function cambiarDescuento(servicios: ServiciosMcp, a: AccesoMcp, cambio: C
     };
 }
 
+type AccionDePausa = 'pause' | 'resume';
+
+/** Pausar o reanudar UN producto. Solo toca las publicaciones de esta tienda que admiten la acción; lo demás se dice. */
+async function pausarOReanudar(servicios: ServiciosMcp, a: AccesoMcp, accion: AccionDePausa, p: { id: string; canal?: string; todasLasVariantes?: boolean }) {
+    const info = await servicios.products.estadoParaCambiarInventario(p.id, a.userId, a.storeId);
+    const base = { id: p.id, sku: info.sku, name: info.name };
+    const r = await servicios.canales.ejecutarPorCanal(scope(a), p.id, accion, { marketplace: p.canal, grupo: p.todasLasVariantes });
+    // Una fila por canal y cuenta (un grupo con muchas variantes no llena la respuesta).
+    const porCuenta = new Map<string, { canal: string; cuenta: string | null; hechas: number; fallos: number; mensaje?: string }>();
+    for (const x of r.results) {
+        const clave = `${x.marketplace}|${x.account ?? ''}`;
+        const fila = porCuenta.get(clave) ?? { canal: x.marketplace, cuenta: x.account, hechas: 0, fallos: 0 };
+        if (x.ok) fila.hechas++;
+        else { fila.fallos++; fila.mensaje ??= x.message; }
+        porCuenta.set(clave, fila);
+    }
+    const bien = r.results.filter((x) => x.ok).length;
+    return {
+        ...base,
+        resultado: bien === r.results.length ? 'hecho' : bien ? 'parcial' : 'no se hizo',
+        detalle: r.message,
+        canales: [...porCuenta.values()],
+    };
+}
+
+const entradaDePausa = {
+    ids: z.array(z.string().uuid()).min(1).max(MAX_PRODUCTOS_A_PAUSAR).describe('Los ids de los productos o variantes.'),
+    canal: z.enum(['mercadolibre', 'falabella', 'ripley', 'woocommerce']).optional().describe('Solo este canal. Sin él, todos donde esté.'),
+    todasLasVariantes: z.boolean().optional().describe('true para actuar sobre todas las variantes del producto de cada id.'),
+};
+
+const herramientaDePausa = (accion: AccionDePausa): HerramientaDeEscritura => ({
+    name: accion === 'pause' ? 'pausar_publicaciones' : 'reanudar_publicaciones',
+    title: accion === 'pause' ? 'Pausar publicaciones' : 'Reanudar publicaciones',
+    description: accion === 'pause'
+        ? 'Saca de la venta, AL MOMENTO, los productos indicados en uno o en todos sus canales (hasta 20 por llamada). Es reversible con reanudar_publicaciones, pero se dejan de vender. Antes de llamar, di a la persona qué productos y canales vas a pausar y espera su confirmación. En Falabella y Ripley pausar deja el stock en 0; en Mercado Libre pausa la publicación; en WooCommerce la oculta.'
+        : 'Vuelve a poner a la venta, AL MOMENTO, productos que estaban pausados (hasta 20 por llamada). Confirma con la persona qué productos y canales antes de llamar.',
+    permiso: 'canales.publicar',
+    escribe: true,
+    input: entradaDePausa,
+    resumen: (x) => ({ accion, productos: x.ids.length, ids: x.ids, canal: x.canal, todasLasVariantes: x.todasLasVariantes === true }),
+    async ejecutar(servicios, a, args) {
+        const ids: string[] = args.ids;
+        return { resultados: await unoPorUno(ids.map((id) => ({ id })), (c) => pausarOReanudar(servicios, a, accion, { id: c.id, canal: args.canal, todasLasVariantes: args.todasLasVariantes })) };
+    },
+});
+
+/** Consultar sin cambiar nada qué falta para publicar. Exige el mismo permiso que la app. */
+export const HERRAMIENTAS_DE_CANALES: HerramientaMcp[] = [
+    {
+        name: 'vista_previa_de_publicacion',
+        title: 'Vista previa de publicación',
+        description: 'Dice, por cada cuenta de canal conectada, qué productos ya están publicados o en proceso, cuáles están listos para publicarse y cuáles no (y por qué: sin precio, sin fotos, sin categoría). NO publica nada: desde el asistente no se puede publicar, eso se hace en la app. Un grupo de variantes cuenta como un producto.',
+        permiso: 'canales.publicar',
+        input: { ids: z.array(z.string().uuid()).min(1).max(MAX_PRODUCTOS_EN_VISTA_PREVIA).describe('Los ids de los productos (o de una de sus variantes).') },
+        async ejecutar({ publicacion }, a, args) {
+            const v = await publicacion.vista({ userId: a.userId, storeId: a.storeId }, args.ids);
+            const cuentas = new Map(v.cuentas.map((c) => [c.id, c]));
+            return {
+                cuentas: v.cuentas.map((c) => ({ canal: c.canal, cuenta: c.cuenta, disponible: c.soportada, motivoNoDisponible: c.motivoNoDisponible, listos: c.listos, faltan: c.faltan })),
+                productos: v.productos.map((f) => ({
+                    id: f.productId,
+                    nombre: f.etiqueta,
+                    variantes: f.variantes,
+                    cuentas: Object.entries(f.cuentas).map(([id, r]) => ({
+                        canal: cuentas.get(id)?.canal,
+                        cuenta: cuentas.get(id)?.cuenta,
+                        estado: r.estado === 'nada' ? 'ya publicado' : r.estado === 'listo' ? 'listo para publicar' : 'incompleto',
+                        enProceso: r.enProceso,
+                        falta: r.incompletas.slice(0, 5).map((i) => `${i.sku}: ${i.motivos.join(', ')}`),
+                    })),
+                })),
+                maximo: v.maximo,
+            };
+        },
+    },
+];
+
 /** Consultar lo subido con un enlace. No cambia nada, pero solo sirve a quien puede crear productos. */
 export const HERRAMIENTAS_DE_FOTOS: HerramientaMcp[] = [
     {
@@ -258,6 +339,8 @@ export const HERRAMIENTAS_DE_ESCRITURA: HerramientaDeEscritura[] = [
             return { resultados: await unoPorUno(cambios, (c) => cambiarDescuento(servicios, a, c)) };
         },
     },
+    herramientaDePausa('pause'),
+    herramientaDePausa('resume'),
     {
         name: 'crear_enlace_para_fotos',
         title: 'Enlace para subir fotos',

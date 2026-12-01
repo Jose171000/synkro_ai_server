@@ -74,6 +74,23 @@ export class ListingActionsService {
     }
 
     /**
+     * Pausar o reanudar un producto en un canal (o en todos), y opcionalmente en todas sus variantes. Es lo que usa el MCP: las
+     * publicaciones se buscan solo en esta tienda y la acción solo toca las que la admiten.
+     */
+    async ejecutarPorCanal(scope: SyncScope, productId: string, accion: 'pause' | 'resume', opciones: { marketplace?: string; grupo?: boolean } = {}): Promise<{ results: ResultadoDeCanal[]; message: string }> {
+        const ids = opciones.grupo ? (await this.sync.familiaDe(scope, productId)).map((p) => p.id) : [(await this.sync.findScopedProduct(scope, productId)).id];
+        const enlaces = await this.listingLinkRepository.find({
+            where: {
+                product: { id: In(ids) },
+                connection: { store: { id: scope.storeId } },
+                ...(opciones.marketplace ? { marketplace: opciones.marketplace } : {}),
+            },
+            relations: { product: true, connection: true },
+        });
+        return this.aplicarAEnlaces(enlaces, accion);
+    }
+
+    /**
      * Lo mismo para TODAS las variantes de un producto con variantes en un canal (una cuenta): pausar, reanudar o quitar el producto completo de una
      * vez. Se pide con el id de cualquiera de sus variantes; sin `connectionId` actúa en todas las cuentas donde estén publicadas.
      */
