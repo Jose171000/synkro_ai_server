@@ -44,6 +44,12 @@ export class ChangeRoleDto {
     customRoleId?: string;
 }
 
+export class ChangeOwnerDto {
+    @ApiProperty({ description: 'Miembro de la tienda que pasa a ser el dueño' })
+    @IsUUID()
+    userId: string;
+}
+
 export class CreateRoleDto {
     @ApiProperty({ example: 'Vendedor' })
     @IsString()

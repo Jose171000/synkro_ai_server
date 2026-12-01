@@ -117,3 +117,13 @@ Marcar un permiso marca también lo que necesita (`DEPENDENCIAS`): por ejemplo `
 2. Agrega la ruta a `TABLA` en `permisos-rutas.spec.ts`.
 3. Si hace falta un permiso nuevo: `permissions.ts` (catálogo, dependencias, descripción y roles de fábrica), el frontend
    (`src/lib/store-permissions.ts`) y esta tabla.
+
+## Cambiar el dueño de una tienda
+
+Lo normal al dar de alta a un cliente es crear la tienda con «Nueva tienda» (Dashboard del superadmin) eligiendo su cuenta como dueño.
+Si quedó a nombre del superadmin, en «Equipo y enlace» el superadmin tiene el botón «Hacer dueño» junto a cada miembro
+(`POST /stores/:storeId/owner`). El anterior queda como Editor; un superadmin sigue entrando como dueño igual.
+
+Pasa al nuevo dueño lo de esa tienda que estaba a nombre del anterior: productos, grupos, canales, ventas y envíos en curso.
+Los productos cuyo SKU el nuevo dueño ya usa en otro producto se quedan a nombre del anterior (el SKU es único por dueño), y
+se ven igual en la tienda. No se mueven los contactos del CRM ni las notificaciones ya recibidas.

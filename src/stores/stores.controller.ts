@@ -1,7 +1,7 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
-import { AcceptInvitationDto, asignacionDe, ChangeRoleDto, CreateRoleDto, CreateStoreDto, InviteDto, PublicLinkDto, UpdateRoleDto } from './dto/store.dto';
+import { AcceptInvitationDto, asignacionDe, ChangeOwnerDto, ChangeRoleDto, CreateRoleDto, CreateStoreDto, InviteDto, PublicLinkDto, UpdateRoleDto } from './dto/store.dto';
 import { StoresService } from './stores.service';
 import { catalogoDePermisos, StoreRolesService } from './store-roles.service';
 import { StoreManagementService } from './store-management.service';
@@ -62,6 +62,12 @@ export class StoresController {
     @ApiOperation({ summary: 'Cambia el rol de un miembro (solo el dueño)' })
     changeRole(@Param('storeId') storeId: string, @Param('userId') userId: string, @Body() dto: ChangeRoleDto, @Req() req) {
         return this.stores.changeRole(req.user.id, storeId, userId, asignacionDe(dto));
+    }
+
+    @Post(':storeId/owner')
+    @ApiOperation({ summary: 'Pasa la tienda a otro miembro, que queda como dueño (solo superadmin)' })
+    changeOwner(@Param('storeId') storeId: string, @Body() dto: ChangeOwnerDto, @Req() req) {
+        return this.stores.hacerDueno(req.user.id, storeId, dto.userId);
     }
 
     @Delete(':storeId/members/:userId')

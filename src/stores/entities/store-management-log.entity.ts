@@ -1,7 +1,7 @@
 import { Column, CreateDateColumn, Entity, ManyToOne, PrimaryGeneratedColumn } from 'typeorm';
 import { Store } from './store.entity';
 
-export type AccionDeGestion = 'pasar_a_gestion' | 'quitar_de_gestion' | 'asignar_responsable' | 'quitar_responsable' | 'hacer_principal';
+export type AccionDeGestion = 'pasar_a_gestion' | 'quitar_de_gestion' | 'asignar_responsable' | 'quitar_responsable' | 'hacer_principal' | 'cambiar_dueno';
 
 /** Quién cambió la gestión de una tienda y cuándo. */
 @Entity('store_management_log')

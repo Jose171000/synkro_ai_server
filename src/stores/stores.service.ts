@@ -11,6 +11,8 @@ import { Store } from './entities/store.entity';
 import { StoreInvitation } from './entities/store-invitation.entity';
 import { STORE_ROLE_RANK, StoreMember, StoreRole } from './entities/store-member.entity';
 import { eliminarTienda, ResumenDeBorrado } from './store-removal';
+import { traspasarTienda, ResumenDeTraspaso } from './store-transfer';
+import { StoreManagementLog } from './entities/store-management-log.entity';
 import { NOMBRE_DE_ROL_DE_FABRICA, NOMBRE_DEL_RESPONSABLE, Permiso, PERMISOS, PERMISOS_DEL_RESPONSABLE, permisosDeRol, permisosEfectivos } from './permissions';
 import { StoreCustomRole } from './entities/store-custom-role.entity';
 import { StoreAssignment } from './entities/store-assignment.entity';
@@ -185,6 +187,29 @@ export class StoresService {
         };
     }
 
+    /**
+     * Un superadmin pasa la tienda a otra persona de su equipo (lo normal: la creó él y el dueño real es el cliente).
+     * El dueño anterior queda como Editor.
+     */
+    async hacerDueno(actorId: string, storeId: string, nuevoId: string): Promise<{ ownerId: string; resumen: ResumenDeTraspaso }> {
+        const actor = await this.users.findOne({ where: { id: actorId }, select: { id: true, role: true } });
+        if (actor?.role !== UserRole.ADMIN) throw new ForbiddenException('Solo un superadmin puede cambiar el dueño de una tienda.');
+
+        const tienda = UUID.test(storeId ?? '') ? await this.stores.findOne({ where: { id: storeId }, relations: { owner: true } }) : null;
+        if (!tienda) throw new NotFoundException('Tienda no encontrada.');
+        const miembro = UUID.test(nuevoId ?? '') ? await this.members.findOne({ where: { store: { id: storeId }, user: { id: nuevoId } } }) : null;
+        if (!miembro) throw new NotFoundException('Esa persona no es miembro de la tienda. Invítala primero.');
+        const anterior = tienda.owner.id;
+        if (anterior === nuevoId) throw new BadRequestException('Esa persona ya es la dueña de la tienda.');
+
+        const resumen = await this.stores.manager.transaction(async (manager) => {
+            const hecho = await traspasarTienda(manager, storeId, anterior, nuevoId);
+            await manager.insert(StoreManagementLog, { store: { id: storeId }, actorId, action: 'cambiar_dueno', targetUserId: nuevoId });
+            return hecho;
+        });
+        return { ownerId: nuevoId, resumen };
+    }
+
     private async createUnchecked(userId: string, name: string) {
         const clean = (name ?? '').trim();
         if (clean.length < 2) throw new BadRequestException('Ponle un nombre a la tienda (mínimo 2 caracteres).');
@@ -249,26 +274,29 @@ export class StoresService {
             order: { createdAt: 'ASC' },
         });
         const aCargo = await this.tiendasACargo(userId);
+        // Un superadmin entra como dueño a cualquier tienda: la lista tiene que decir lo mismo que la puerta.
+        const esAdmin = (rows.length > 0 || aCargo.length > 0)
+            && (await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } }))?.role === UserRole.ADMIN;
         const idsACargo = new Set(aCargo.map(a => a.store.id));
         const propias = rows.map(m => {
-            const suyos = permisosEfectivos(m.role, m.customRole);
+            const role: StoreRole = esAdmin ? 'owner' : m.role;
+            const customRole = esAdmin ? null : m.customRole;
+            const suyos = permisosEfectivos(role, customRole);
             const responsable = idsACargo.has(m.store.id);
             return {
                 id: m.store.id,
                 name: m.store.name,
-                role: m.role,
+                role,
                 /** Lo que puede hacer en esa tienda: la app muestra u oculta botones con esto. */
-                permissions: responsable && m.role !== 'owner' ? PERMISOS.filter(p => suyos.includes(p) || PERMISOS_DEL_RESPONSABLE.includes(p)) : suyos,
-                roleName: m.customRole?.name ?? NOMBRE_DE_ROL_DE_FABRICA[m.role],
-                customRoleId: m.customRole?.id ?? null,
+                permissions: responsable && role !== 'owner' ? PERMISOS.filter(p => suyos.includes(p) || PERMISOS_DEL_RESPONSABLE.includes(p)) : suyos,
+                roleName: customRole?.name ?? NOMBRE_DE_ROL_DE_FABRICA[role],
+                customRoleId: customRole?.id ?? null,
                 publicEnabled: m.store.publicEnabled,
                 managed: !!m.store.managed,
                 responsable,
             };
         });
         const miembroDe = new Set(propias.map(t => t.id));
-        // Un superadmin entra como dueño a cualquier tienda: la lista tiene que decir lo mismo que la puerta.
-        const esAdmin = aCargo.length > 0 && (await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } }))?.role === UserRole.ADMIN;
         const asignadas = aCargo.filter(a => !miembroDe.has(a.store.id)).map(a => ({
             id: a.store.id,
             name: a.store.name,
