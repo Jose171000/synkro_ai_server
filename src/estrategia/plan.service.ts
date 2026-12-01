@@ -42,9 +42,9 @@ export class PlanService {
         private readonly estrategia: EstrategiaService,
     ) { }
 
-    async plan(userId: string, storeId: string) {
+    async plan(userId: string, storeId: string, comoCliente = false) {
         await this.estrategia.exigirGestionada(storeId);
-        const agencia = await this.estrategia.esAgencia(userId, storeId);
+        const agencia = !comoCliente && (await this.estrategia.esAgencia(userId, storeId));
         const [objetivo, proyectos, tareas] = await Promise.all([
             this.objetivos.findOne({ where: { store: { id: storeId } } }),
             this.proyectos.find({ where: { store: { id: storeId } }, relations: { owner: true }, order: { createdAt: 'ASC' } }),

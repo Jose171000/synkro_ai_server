@@ -445,3 +445,13 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 Pendiente frente al mockup, en orden: portada del cliente y páginas de proyecto y de reunión; resultados automáticos, objetivos por
 responsable y aprobador; campos por tipo, adjuntos y opciones de reserva; chat y tareas de la IA; vista Basecamp. Por decidir: el
 mockup deja que el cliente asigne tareas, y lo acordado es que solo la agencia las gestiona.
+
+## 7h. Reuniones: sin pendientes repetidos y resumen corto (hecho)
+
+- Al sacar los pendientes de una reunión se le dice a la IA cuáles ya existen (abiertos o terminados hace menos de 30 días) y,
+  además, el servidor descarta los que se parecen a uno existente o a otro de la misma lista (`src/reuniones/pendientes.ts`: mismas
+  raíces de palabras, al menos dos y casi todas las del título más corto).
+- El resumen pide 3 o 4 frases (hasta 70 palabras) y hasta 8 puntos cortos. Las reuniones ya resumidas no se rehacen; en la app los
+  resúmenes largos salen en cuatro líneas con «Ver resumen completo».
+- Va incluido, aún sin usar desde la app, lo del paso 2: `GET /estrategia/reuniones/:id/detalle` (resumen, participantes y acuerdos
+  de una reunión) y `?comoCliente=1` en el tablero y el plan, para que la agencia vea lo que ve el cliente.

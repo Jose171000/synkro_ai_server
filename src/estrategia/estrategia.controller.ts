@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RequireSection, SectionAccessGuard } from '../common/guards/section-access.guard';
@@ -19,8 +19,8 @@ export class EstrategiaController {
     @Get()
     @RequirePermission('estrategia.ver')
     @ApiOperation({ summary: 'Pendientes de la tienda (el cliente solo ve los marcados como visibles, sin notas internas)' })
-    tablero(@Req() req) {
-        return this.estrategia.tablero(req.user.id, req.store.storeId);
+    tablero(@Req() req, @Query('comoCliente') comoCliente?: string) {
+        return this.estrategia.tablero(req.user.id, req.store.storeId, comoCliente === '1');
     }
 
     @Post()

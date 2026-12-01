@@ -9,7 +9,8 @@ import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
 import { Meeting, MOTIVOS_GESTIONADA, MOTIVOS_SOLO_SYNC } from './entities/meeting.entity';
 import { GoogleService } from './google.service';
-import { Persona, personaNombrada, quienEsQuien } from './participantes';
+import { ladoDe, Persona, personaNombrada, quienesHablan, quienEsQuien } from './participantes';
+import { sinRepetidos } from './pendientes';
 import { PendienteDeReunion, ResumenIa } from './resumen-ia';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -85,7 +86,8 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
             let resumen;
             try {
                 const { equipo, cliente } = await this.personas(m.store.id);
-                resumen = await this.ia.resumir(transcripcion, { tienda: m.store.name, userId: m.createdBy?.id ?? null, participantes: quienEsQuien(transcripcion, equipo, cliente) });
+                const existentes = m.store.managed ? await this.titulosExistentes(m.store.id) : [];
+                resumen = await this.ia.resumir(transcripcion, { tienda: m.store.name, userId: m.createdBy?.id ?? null, participantes: quienEsQuien(transcripcion, equipo, cliente), existentes: existentes.slice(0, 60) });
             } catch (e: any) {
                 this.logger.error(`La IA no pudo resumir la reunión ${id}: ${e?.message}`);
                 const fallos = m.attempts + 1;
@@ -123,8 +125,19 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
         };
     }
 
-    private async crearPendientes(m: Meeting, pendientes: PendienteDeReunion[]): Promise<void> {
-        if (!pendientes.length || (await this.tareas.count({ where: { meeting: { id: m.id } } }))) return;
+    /** Los títulos de lo abierto y de lo terminado hace poco: contra eso se comprueba que no se cree dos veces lo mismo. */
+    private async titulosExistentes(storeId: string): Promise<string[]> {
+        const desde = new Date(Date.now() - 30 * 24 * 3600 * 1000);
+        const filas = await this.tareas.find({ where: { store: { id: storeId } }, select: { id: true, title: true, status: true, completedAt: true, createdAt: true }, order: { createdAt: 'DESC' }, take: 300 });
+        return filas.filter((t) => t.status !== 'listo' || (t.completedAt && t.completedAt > desde)).map((t) => t.title);
+    }
+
+    private async crearPendientes(m: Meeting, propuestos: PendienteDeReunion[]): Promise<void> {
+        if (!propuestos.length || (await this.tareas.count({ where: { meeting: { id: m.id } } }))) return;
+        // La IA ya sabe cuáles existen, pero no se confía solo en eso.
+        const { quedan: pendientes, quitados } = sinRepetidos(propuestos, await this.titulosExistentes(m.store.id));
+        if (quitados) this.logger.log(`Reunión ${m.id}: ${quitados} pendiente(s) ya existían y no se repitieron.`);
+        if (!pendientes.length) return;
         const { equipo, cliente, principal } = await this.personas(m.store.id);
         await this.tareas.save(pendientes.map((p) => {
             // Solo se asigna por nombre si ese nombre señala a una única persona del lado al que le toca.
@@ -172,6 +185,55 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
         return m;
     }
 
+    private async esAgencia(userId: string, storeId: string): Promise<boolean> {
+        const user = await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } });
+        return user?.role === UserRole.ADMIN || this.asignaciones.exist({ where: { store: { id: storeId }, user: { id: userId } } });
+    }
+
+    /**
+     * La página de una reunión: resumen, quién habló y los acuerdos que salieron de ella. El cliente solo ve los acuerdos
+     * marcados como visibles; una tienda sin gestión no muestra acuerdos.
+     */
+    async detalle(userId: string, storeId: string, id: string) {
+        const m = await this.reunionDe(storeId, id);
+        const [store, agencia, voces] = [
+            await this.stores.findOne({ where: { id: storeId }, select: { id: true, managed: true } }),
+            await this.esAgencia(userId, storeId),
+            quienesHablan(m.transcript ?? ''),
+        ];
+        const { equipo, cliente } = voces.length ? await this.personas(storeId) : { equipo: [], cliente: [] };
+        const tareas = store?.managed
+            ? await this.tareas.find({
+                where: { meeting: { id: m.id }, store: { id: storeId }, ...(agencia ? {} : { visibleToClient: true }) },
+                relations: { assignee: true, project: true },
+                order: { createdAt: 'ASC' },
+            })
+            : [];
+        return {
+            id: m.id,
+            reasonLabel: motivoDe(m.reason),
+            startAt: m.startAt,
+            endAt: m.endAt,
+            status: m.transcriptStatus,
+            summary: m.summary,
+            keyPoints: m.keyPoints ?? [],
+            hasTranscript: !!m.transcript,
+            agencia,
+            participantes: voces.map((nombre) => ({ nombre, lado: ladoDe(nombre, equipo, cliente) })),
+            acuerdos: tareas.map((t) => ({
+                id: t.id,
+                title: t.title,
+                status: t.status,
+                side: t.side,
+                assigneeName: t.assignee ? `${t.assignee.name ?? ''} ${t.assignee.lastName ?? ''}`.trim() : null,
+                needsConfirmation: t.needsConfirmation,
+                quote: t.quote ?? null,
+                dueDate: t.dueDate,
+                projectName: t.project?.name ?? null,
+            })),
+        };
+    }
+
     async texto(storeId: string, id: string) {
         const m = await this.reunionDe(storeId, id);
         return { transcript: m.transcript ?? '' };
@@ -179,8 +241,7 @@ export class TranscripcionesService implements OnModuleInit, OnModuleDestroy {
 
     /** «Buscar ahora», para la agencia: no espera al horario ni al temporizador. */
     async buscarAhora(userId: string, storeId: string, id: string) {
-        const user = await this.users.findOne({ where: { id: userId }, select: { id: true, role: true } });
-        if (user?.role !== UserRole.ADMIN && !(await this.asignaciones.exist({ where: { store: { id: storeId }, user: { id: userId } } }))) {
+        if (!(await this.esAgencia(userId, storeId))) {
             throw new ForbiddenException('Solo el equipo de Synkro puede pedirlo.');
         }
         await this.reunionDe(storeId, id);

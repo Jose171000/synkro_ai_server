@@ -51,6 +51,7 @@ const TABLA: Record<string, string> = {
     'Reuniones GET /estrategia/reuniones': 'estrategia.ver',
     'Reuniones GET /estrategia/reuniones/realizadas': 'estrategia.ver',
     'Reuniones GET /estrategia/reuniones/:id/transcripcion': 'estrategia.ver',
+    'Reuniones GET /estrategia/reuniones/:id/detalle': 'estrategia.ver',
     // Además exige ser de la agencia (se comprueba en el servicio).
     'Reuniones POST /estrategia/reuniones/:id/transcripcion': 'estrategia.ver',
     'Reuniones GET /estrategia/reuniones/horarios': 'reuniones.reservar',

@@ -1,4 +1,4 @@
-import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Req, UseGuards } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Patch, Post, Put, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RequireSection, SectionAccessGuard } from '../common/guards/section-access.guard';
@@ -18,8 +18,8 @@ export class PlanController {
     @Get()
     @RequirePermission('estrategia.ver')
     @ApiOperation({ summary: 'Objetivo con sus resultados clave y proyectos con su avance' })
-    plan(@Req() req) {
-        return this.planes.plan(req.user.id, req.store.storeId);
+    plan(@Req() req, @Query('comoCliente') comoCliente?: string) {
+        return this.planes.plan(req.user.id, req.store.storeId, comoCliente === '1');
     }
 
     @Put('objetivo')

@@ -102,9 +102,9 @@ export class EstrategiaService {
     }
 
     /** El tablero de una tienda: sus pendientes, sus cifras y, para la agencia, a quién se puede asignar. */
-    async tablero(userId: string, storeId: string) {
+    async tablero(userId: string, storeId: string, comoCliente = false) {
         await this.exigirGestionada(storeId);
-        const agencia = await this.esAgencia(userId, storeId);
+        const agencia = !comoCliente && (await this.esAgencia(userId, storeId));
         const filas = await this.tareas.find({
             where: { store: { id: storeId }, ...(agencia ? {} : { visibleToClient: true }) },
             relations: { assignee: true, project: true },

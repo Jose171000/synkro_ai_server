@@ -24,3 +24,14 @@ describe('lo que devuelve la IA se acota', () => {
         expect(r.pendientes[1].cita).toHaveLength(500);
     });
 });
+
+describe('lo que ya existe se le cuenta a la IA', () => {
+    it('lista los pendientes existentes y sin ellos no agrega nada', () => {
+        const { pendientesQueYaExisten, INSTRUCCIONES } = require('./resumen-ia');
+        expect(pendientesQueYaExisten(['Lanzar creativos', 'Cambiar el correo'])).toBe('\n\nPendientes que ya existen:\n- Lanzar creativos\n- Cambiar el correo');
+        expect(pendientesQueYaExisten([])).toBe('');
+        expect(pendientesQueYaExisten(undefined)).toBe('');
+        expect(INSTRUCCIONES).toContain('no los repitas');
+        expect(INSTRUCCIONES).toContain('máximo 70 palabras');
+    });
+});

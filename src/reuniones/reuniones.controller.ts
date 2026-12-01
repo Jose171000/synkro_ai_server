@@ -44,6 +44,13 @@ export class ReunionesController {
         return this.transcripciones.realizadas(req.store.storeId);
     }
 
+    @Get(':id/detalle')
+    @RequirePermission('estrategia.ver')
+    @ApiOperation({ summary: 'Una reunión: resumen, participantes y los acuerdos que salieron de ella' })
+    detalle(@Param('id') id: string, @Req() req) {
+        return this.transcripciones.detalle(req.user.id, req.store.storeId, id);
+    }
+
     @Get(':id/transcripcion')
     @RequirePermission('estrategia.ver')
     @ApiOperation({ summary: 'La transcripción completa de una reunión' })
