@@ -25,23 +25,23 @@ export class EstrategiaController {
 
     @Post()
     @RequirePermission('estrategia.ver')
-    @ApiOperation({ summary: 'Crea un pendiente (solo la agencia)' })
+    @ApiOperation({ summary: 'Crea un pendiente (la agencia, o el cliente con permiso de enviar solicitudes: una tarea para su equipo o para Synkro)' })
     crear(@Body() dto: CrearTareaDto, @Req() req) {
-        return this.estrategia.crear(req.user.id, req.store.storeId, dto);
+        return this.estrategia.crear(req.user.id, req.store.storeId, dto, req.store.permissions);
     }
 
     @Patch(':id')
     @RequirePermission('estrategia.ver')
-    @ApiOperation({ summary: 'Cambia o mueve un pendiente (solo la agencia)' })
+    @ApiOperation({ summary: 'Cambia o mueve un pendiente (la agencia; el cliente, lo que creó o lo que le toca a su lado)' })
     actualizar(@Param('id') id: string, @Body() dto: ActualizarTareaDto, @Req() req) {
-        return this.estrategia.actualizar(req.user.id, req.store.storeId, id, dto);
+        return this.estrategia.actualizar(req.user.id, req.store.storeId, id, dto, req.store.permissions);
     }
 
     @Delete(':id')
     @RequirePermission('estrategia.ver')
-    @ApiOperation({ summary: 'Elimina un pendiente (solo la agencia)' })
+    @ApiOperation({ summary: 'Elimina un pendiente (la agencia; el cliente, lo que creó)' })
     eliminar(@Param('id') id: string, @Req() req) {
-        return this.estrategia.eliminar(req.user.id, req.store.storeId, id);
+        return this.estrategia.eliminar(req.user.id, req.store.storeId, id, req.store.permissions);
     }
 
     @Post(':id/revision')

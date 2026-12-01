@@ -67,7 +67,7 @@ export class SolicitudesService {
     }
 
     /** Superadmins, responsables de la tienda y el buzón del equipo; sin repetidos y sin quien la envía. */
-    private async destinatarios(storeId: string, sinCorreo?: string): Promise<string[]> {
+    async destinatarios(storeId: string, sinCorreo?: string): Promise<string[]> {
         const [admins, aCargo] = await Promise.all([
             this.users.find({ where: { role: UserRole.ADMIN, isActive: true }, select: { id: true, email: true } }),
             this.asignaciones.find({ where: { store: { id: storeId } }, relations: { user: true } }),
@@ -140,6 +140,16 @@ export class SolicitudesService {
         } catch (e: any) {
             this.logger.error(`No se pudo avisar de la solicitud: ${e?.message}`);
         }
+    }
+
+    /** El cliente asignó una tarea al equipo de Synkro: llega el aviso al buzón, a los superadmins y a los responsables. */
+    async avisarTareaDelCliente(storeId: string, userId: string, title: string, description: string | null): Promise<void> {
+        const [store, autor] = await Promise.all([this.stores.findOne({ where: { id: storeId } }), this.users.findOne({ where: { id: userId }, select: { id: true, name: true, lastName: true, email: true } })]);
+        await this.avisarAlEquipo(
+            storeId,
+            { storeName: store?.name ?? 'una tienda', managed: true, typeLabel: 'Tarea asignada por el cliente', title, description: description || '(sin descripción)', urgency: 'Normal', from: nombreDe(autor) || 'el cliente' },
+            autor?.email,
+        );
     }
 
     private async avisarCierre(s: StrategyRequest) {

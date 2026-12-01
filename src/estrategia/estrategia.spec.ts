@@ -81,6 +81,56 @@ describe('quién escribe los pendientes', () => {
     });
 });
 
+describe('tareas que crea el cliente', () => {
+    const PEDIR = ['solicitudes.crear'];
+
+    it('con permiso de enviar solicitudes crea una tarea para su equipo o para Synkro, y se ignora lo que es de la agencia', async () => {
+        const { service, filas } = construir();
+        await service.crear('dueno', TIENDA, { title: 'Subir fotos', side: 'cliente', assigneeId: 'dueno', internalNote: 'secreta', visibleToClient: false, status: 'listo', projectId: 'x' } as any, PEDIR);
+        const propia = filas[filas.length - 1];
+        expect(propia).toMatchObject({ side: 'cliente', assignee: { id: 'dueno' }, origin: 'cliente', status: 'por_hacer', visibleToClient: true, createdById: 'dueno', project: null });
+        expect(propia.internalNote).toBeUndefined();
+        // A Synkro: siempre al responsable principal, aunque el cliente nombre a otra persona (o a sí mismo).
+        await service.crear('dueno', TIENDA, { title: 'Pedido a Synkro', side: 'synkro', assigneeId: 'dueno' } as any, PEDIR);
+        expect(filas[filas.length - 1]).toMatchObject({ side: 'synkro', assignee: { id: 'marta' } });
+    });
+
+    it('sin el permiso, o asignando a alguien ajeno a su equipo, no crea', async () => {
+        const { service } = construir();
+        await expect(service.crear('dueno', TIENDA, { title: 'Hola' }, [])).rejects.toThrow(SOLO_AGENCIA);
+        await expect(service.crear('dueno', TIENDA, { title: 'Hola', side: 'cliente', assigneeId: 'marta' } as any, PEDIR)).rejects.toBeInstanceOf(BadRequestException);
+        await expect(service.crear('dueno', SIN, { title: 'Hola' }, PEDIR)).rejects.toThrow(SIN_GESTION);
+    });
+
+    it('edita y borra lo que creó, mueve lo que le toca a su lado y no toca lo que está en revisión', async () => {
+        const { service, filas } = construir();
+        filas.push({ ...filas[0], id: 'dddddddd-dddd-dddd-dddd-dddddddddddd', status: 'por_hacer', side: 'cliente', createdById: 'marta', title: 'Enviar fotos', visibleToClient: true });
+        filas.push({ ...filas[0], id: 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee', status: 'por_hacer', side: 'cliente', createdById: 'dueno', title: 'Suya', visibleToClient: true });
+        filas.push({ ...filas[0], id: 'ffffffff-ffff-ffff-ffff-ffffffffffff', status: 'por_hacer', side: 'synkro', createdById: 'marta', title: 'De Synkro', visibleToClient: true });
+        const DESYNKRO = 'ffffffff-ffff-ffff-ffff-ffffffffffff';
+        const DELADO = 'dddddddd-dddd-dddd-dddd-dddddddddddd';
+        const SUYA = 'eeeeeeee-eeee-eeee-eeee-eeeeeeeeeeee';
+        // Lo suyo: cambia el texto y lo mueve.
+        await expect(service.actualizar('dueno', TIENDA, SUYA, { title: 'Suya cambiada', status: 'en_curso' }, PEDIR)).resolves.toMatchObject({ title: 'Suya cambiada', status: 'en_curso' });
+        // Lo que le toca a su lado pero creó la agencia: solo lo mueve.
+        await expect(service.actualizar('dueno', TIENDA, DELADO, { status: 'listo' }, PEDIR)).resolves.toMatchObject({ status: 'listo' });
+        await expect(service.actualizar('dueno', TIENDA, DELADO, { title: 'Otro título' }, PEDIR)).rejects.toThrow(SOLO_AGENCIA);
+        // Lo del equipo de Synkro que no creó, no.
+        await expect(service.actualizar('dueno', TIENDA, DESYNKRO, { status: 'listo' }, PEDIR)).rejects.toThrow(SOLO_AGENCIA);
+        // Lo oculto ni lo ve.
+        await expect(service.actualizar('dueno', TIENDA, T2, { status: 'listo' }, PEDIR)).rejects.toBeInstanceOf(NotFoundException);
+        // Una entrega en revisión se aprueba, no se mueve; y nada se manda a revisión desde el cliente.
+        await expect(service.actualizar('dueno', TIENDA, T1, { status: 'listo' }, PEDIR)).rejects.toThrow(SOLO_AGENCIA);
+        filas.push({ ...filas[0], id: 'abababab-abab-abab-abab-abababababab', status: 'revision_cliente', side: 'cliente', createdById: 'dueno', visibleToClient: true });
+        await expect(service.actualizar('dueno', TIENDA, 'abababab-abab-abab-abab-abababababab', { status: 'listo' }, PEDIR)).rejects.toBeInstanceOf(BadRequestException);
+        await expect(service.actualizar('dueno', TIENDA, SUYA, { status: 'revision_cliente' }, PEDIR)).rejects.toThrow(SOLO_AGENCIA);
+        // Borrar: solo lo que creó.
+        await expect(service.eliminar('dueno', TIENDA, DELADO, PEDIR)).rejects.toThrow(SOLO_AGENCIA);
+        await expect(service.eliminar('dueno', TIENDA, SUYA, [])).rejects.toThrow(SOLO_AGENCIA);
+        await expect(service.eliminar('dueno', TIENDA, SUYA, PEDIR)).resolves.toEqual({ removed: true });
+    });
+});
+
 describe('qué ve el cliente', () => {
     it('no ve lo oculto, las notas internas ni la lista de personas', async () => {
         const { service } = construir();

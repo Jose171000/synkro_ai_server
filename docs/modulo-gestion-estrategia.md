@@ -469,3 +469,19 @@ mockup deja que el cliente asigne tareas, y lo acordado es que solo la agencia l
 
 Siguiente: resultados clave automáticos desde las ventas. El Dueño también podrá escribir el objetivo con sus palabras; la IA lo
 traduce a metas con fuente, canal y periodo, y nada se conecta sin autorización previa (por decidir si además aprueba la agencia).
+
+## 7j. Objetivo escrito por el cliente, con resultados en vivo; tareas y reuniones del cliente (servidor hecho)
+
+- **Resultados que se miden solos** (`fuente` dentro de cada resultado): `ventas` (S/, por canal y periodo), `pedidos`, `canales`
+  conectados y `productos` publicados. Ventas y pedidos usan el criterio del Dashboard: lo que el cliente pagó por los productos, sin
+  cancelados, devueltos ni sin pagar. Periodo: desde el día dicho (por defecto, el primero del mes de Lima) hasta la fecha límite. El
+  «vamos en» no se guarda: se calcula cada vez (`src/estrategia/resultados-en-vivo.ts`). «web» agrupa WooCommerce y Shopify.
+- **La IA entiende el objetivo** (`POST /estrategia/plan/objetivo/entender`, DeepSeek): del texto libre saca metas con su fuente.
+  Lo que no se puede medir con los datos de la plataforma, o pide un canal que la tienda no tiene, queda manual con el motivo. No
+  guarda nada.
+- **Autorización:** quien tiene `estrategia.aprobar` (el Dueño) puede proponer (`POST .../objetivo/proponer`); queda como
+  propuesta y llega un correo al equipo. La agencia la aprueba o la devuelve con un comentario (`.../propuesta/aprobar`,
+  `.../propuesta/rechazar`) y a quien la propuso le llega un correo. Si la escribe la agencia, queda en vigor al momento.
+- **Tareas del cliente:** con `solicitudes.crear` el cliente crea tareas para alguien de su equipo o para Synkro (al responsable
+  principal, con correo al equipo). Edita y borra solo lo que creó, y mueve lo que le toca a su lado; lo que está en revisión se
+  aprueba o se devuelve. Notas internas, visibilidad, proyecto y quién ejecuta siguen siendo de la agencia.

@@ -1,8 +1,28 @@
 import { ApiProperty, ApiPropertyOptional, PartialType } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
-import { ArrayMaxSize, IsArray, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { ArrayMaxSize, IsArray, IsIn, IsNumber, IsOptional, IsString, IsUUID, Matches, Max, MaxLength, Min, MinLength, ValidateIf, ValidateNested } from 'class-validator';
+import { TIPOS_DE_FUENTE } from '../entities/strategy-objective.entity';
 
 const FECHA = { regex: /^\d{4}-\d{2}-\d{2}$/, mensaje: 'La fecha va como AAAA-MM-DD.' };
+
+export class FuenteDeResultadoDto {
+    @ApiProperty({ enum: TIPOS_DE_FUENTE })
+    @IsIn(TIPOS_DE_FUENTE as unknown as string[])
+    tipo: (typeof TIPOS_DE_FUENTE)[number];
+
+    @ApiPropertyOptional({ example: ['falabella'] })
+    @IsOptional()
+    @IsArray()
+    @ArrayMaxSize(6)
+    @IsString({ each: true })
+    @MaxLength(20, { each: true })
+    canales?: string[];
+
+    @ApiPropertyOptional({ example: '2026-12-01' })
+    @IsOptional()
+    @Matches(FECHA.regex, { message: FECHA.mensaje })
+    desde?: string;
+}
 
 export class ResultadoClaveDto {
     @ApiProperty({ example: 'Productos optimizados' })
@@ -28,6 +48,12 @@ export class ResultadoClaveDto {
     @IsString()
     @MaxLength(20)
     unit?: string;
+
+    @ApiPropertyOptional({ description: 'Si se mide solo, de dónde sale el «vamos en»' })
+    @IsOptional()
+    @ValidateNested()
+    @Type(() => FuenteDeResultadoDto)
+    fuente?: FuenteDeResultadoDto;
 }
 
 export class ObjetivoDto {
@@ -48,6 +74,22 @@ export class ObjetivoDto {
     @ValidateNested({ each: true })
     @Type(() => ResultadoClaveDto)
     results: ResultadoClaveDto[];
+}
+
+export class EntenderObjetivoDto {
+    @ApiProperty({ example: 'Llegar a 50 mil soles en ventas para el 31 de diciembre, 40 mil en Falabella' })
+    @IsString()
+    @MinLength(5)
+    @MaxLength(1500)
+    texto: string;
+}
+
+export class DecidirPropuestaDto {
+    @ApiPropertyOptional({ description: 'Qué cambios se piden (obligatorio al devolverla)' })
+    @IsOptional()
+    @IsString()
+    @MaxLength(1000)
+    comentario?: string;
 }
 
 export class CrearProyectoDto {

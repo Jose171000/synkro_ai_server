@@ -13,6 +13,7 @@ import { StrategyRequest } from './entities/strategy-request.entity';
 import { StrategyTask } from './entities/strategy-task.entity';
 import { estaVencida, hoyEnLima, resumenDeTareas } from './estrategia.service';
 import { avanceDeObjetivo, proyectoEnRiesgo } from './plan.service';
+import { ResultadosEnVivo } from './resultados-en-vivo';
 
 const DIA = 24 * 3600 * 1000;
 const DESFASE_LIMA = 5 * 3600 * 1000;
@@ -48,6 +49,7 @@ export class PortafolioService {
         @InjectRepository(StrategyProject) private readonly proyectos: Repository<StrategyProject>,
         @InjectRepository(StrategyRequest) private readonly solicitudes: Repository<StrategyRequest>,
         @InjectRepository(Meeting) private readonly reuniones: Repository<Meeting>,
+        private readonly vivo: ResultadosEnVivo,
     ) { }
 
     async resumen(userId: string, ahora = new Date()) {
@@ -89,13 +91,18 @@ export class PortafolioService {
             };
         });
 
+        // El avance de un objetivo con resultados que se miden solos se calcula con los datos de hoy.
+        const delObjetivoDe = new Map<string, number | null>();
+        await Promise.all(objetivos.filter((o) => o.title && o.store.managed !== false).map(async (o) => {
+            delObjetivoDe.set(o.store.id, avanceDeObjetivo(await this.vivo.conValores(o.store.id, o.results, o.dueDate, ahora)));
+        }));
+
         const filas = tiendas.map((s) => {
             // Sin gestión no se muestra nada de lo que quedó de antes (reaparece si vuelve).
             const suyas = s.managed ? tareas.filter((t) => t.store.id === s.id) : [];
             const susProyectos = s.managed ? proyectosConEstado.filter((p) => p.storeId === s.id) : [];
-            const objetivo = s.managed ? objetivos.find((o) => o.store.id === s.id) : undefined;
             const resumen = resumenDeTareas(suyas, hoy);
-            const delObjetivo = objetivo ? avanceDeObjetivo(objetivo.results) : null;
+            const delObjetivo = s.managed ? delObjetivoDe.get(s.id) ?? null : null;
             const susSolicitudes = solicitudes.filter((x) => x.store.id === s.id);
             return {
                 ownerId: s.owner?.id ?? '',

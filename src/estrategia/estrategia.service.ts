@@ -174,8 +174,65 @@ export class EstrategiaService {
         return (texto ?? '').trim() || null;
     }
 
-    async crear(userId: string, storeId: string, dto: CrearTareaDto) {
-        await this.exigirAgencia(userId, storeId);
+    /**
+     * El cliente con permiso de enviar solicitudes puede crear una tarea y asignarla a alguien de su equipo o a Synkro. Lo demás
+     * (notas internas, visibilidad, proyecto, quién la ejecuta) es de la agencia y aquí se ignora.
+     */
+    private async crearComoCliente(userId: string, storeId: string, dto: CrearTareaDto, permisos?: readonly string[]) {
+        if (!permisos?.includes('solicitudes.crear')) throw new ForbiddenException(SOLO_AGENCIA);
+        const title = dto.title.trim();
+        if (title.length < 3) throw new BadRequestException('Ponle un título a la tarea.');
+        const side = dto.side ?? 'cliente';
+        // Lo de Synkro va al responsable principal: el cliente no elige a quién de la agencia.
+        const assignee = side === 'synkro' ? await this.resolverAsignado(userId, storeId, 'synkro', undefined) : await this.resolverAsignado(userId, storeId, 'cliente', dto.assigneeId ?? null);
+        const guardada = await this.tareas.save(this.tareas.create({
+            store: { id: storeId } as Store,
+            title,
+            description: this.limpio(dto.description),
+            status: 'por_hacer',
+            side,
+            assignee,
+            executor: 'persona',
+            project: null,
+            origin: 'cliente',
+            dueDate: dto.dueDate ?? null,
+            visibleToClient: true,
+            needsConfirmation: false,
+            completedAt: null,
+            createdById: userId,
+        }));
+        if (side === 'synkro') void this.solicitudes?.avisarTareaDelCliente(storeId, userId, title, this.limpio(dto.description)).catch(() => undefined);
+        return this.vista(await this.tarea(storeId, guardada.id), false);
+    }
+
+    /** El cliente cambia lo que creó, o mueve lo que le toca a su lado; nunca lo que está en revisión (eso se aprueba o se devuelve). */
+    private async actualizarComoCliente(userId: string, storeId: string, id: string, dto: ActualizarTareaDto, permisos?: readonly string[]) {
+        const t = await this.tarea(storeId, id);
+        if (!t.visibleToClient) throw new NotFoundException('Pendiente no encontrado.');
+        const suya = t.createdById === userId;
+        if (!permisos?.includes('solicitudes.crear') || (!suya && t.side !== 'cliente')) throw new ForbiddenException(SOLO_AGENCIA);
+        if (t.status === 'revision_cliente') throw new BadRequestException('Esta entrega se revisa con «Aprobar» o «Pedir cambios».');
+        const cambiaTexto = dto.title !== undefined || dto.description !== undefined || dto.dueDate !== undefined || dto.assigneeId !== undefined;
+        if (cambiaTexto && !suya) throw new ForbiddenException(SOLO_AGENCIA);
+        if (dto.title !== undefined) {
+            if (dto.title.trim().length < 3) throw new BadRequestException('Ponle un título a la tarea.');
+            t.title = dto.title.trim();
+        }
+        if (dto.description !== undefined) t.description = this.limpio(dto.description);
+        if (dto.dueDate !== undefined) t.dueDate = dto.dueDate;
+        if (dto.assigneeId !== undefined && t.side === 'cliente') t.assignee = await this.resolverAsignado(userId, storeId, 'cliente', dto.assigneeId);
+        if (dto.status !== undefined && dto.status !== t.status) {
+            if (dto.status === 'revision_cliente') throw new ForbiddenException(SOLO_AGENCIA);
+            t.status = dto.status;
+            t.completedAt = dto.status === 'listo' ? new Date() : null;
+        }
+        await this.tareas.save(t);
+        return this.vista(await this.tarea(storeId, id), false);
+    }
+
+    async crear(userId: string, storeId: string, dto: CrearTareaDto, permisos?: readonly string[]) {
+        await this.exigirGestionada(storeId);
+        if (!(await this.esAgencia(userId, storeId))) return this.crearComoCliente(userId, storeId, dto, permisos);
         const side = dto.side ?? 'synkro';
         const status = dto.status ?? 'por_hacer';
         const title = dto.title.trim();
@@ -201,8 +258,9 @@ export class EstrategiaService {
         return this.vista(await this.tarea(storeId, guardada.id), true);
     }
 
-    async actualizar(userId: string, storeId: string, id: string, dto: ActualizarTareaDto) {
-        await this.exigirAgencia(userId, storeId);
+    async actualizar(userId: string, storeId: string, id: string, dto: ActualizarTareaDto, permisos?: readonly string[]) {
+        await this.exigirGestionada(storeId);
+        if (!(await this.esAgencia(userId, storeId))) return this.actualizarComoCliente(userId, storeId, id, dto, permisos);
         const t = await this.tarea(storeId, id);
         if (dto.title !== undefined) {
             if (dto.title.trim().length < 3) throw new BadRequestException('Ponle un título al pendiente.');
@@ -235,9 +293,14 @@ export class EstrategiaService {
         return this.vista(await this.tarea(storeId, id), true);
     }
 
-    async eliminar(userId: string, storeId: string, id: string) {
-        await this.exigirAgencia(userId, storeId);
+    async eliminar(userId: string, storeId: string, id: string, permisos?: readonly string[]) {
+        await this.exigirGestionada(storeId);
         const t = await this.tarea(storeId, id);
+        if (!(await this.esAgencia(userId, storeId))) {
+            // El cliente borra solo lo que creó y todavía no está en revisión.
+            if (!permisos?.includes('solicitudes.crear') || t.createdById !== userId || !t.visibleToClient) throw new ForbiddenException(SOLO_AGENCIA);
+            if (t.status === 'revision_cliente') throw new BadRequestException('Esta entrega se revisa con «Aprobar» o «Pedir cambios».');
+        }
         await this.tareas.delete({ id: t.id });
         return { removed: true };
     }

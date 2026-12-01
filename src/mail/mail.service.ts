@@ -182,6 +182,14 @@ export class MailService {
         });
     }
 
+    /** Aviso sobre el objetivo de una tienda: lo propuso el cliente, o la agencia lo aprobó o lo devolvió. */
+    async sendObjetivo(
+        to: string,
+        data: { storeName: string; subject: string; heading: string; intro: string; title: string; lines: string[]; comment: string | null },
+    ): Promise<void> {
+        await this.deliver({ to, subject: data.subject, template: 'strategy-objective', context: { ...data, appUrl: this.frontendUrl } });
+    }
+
     /** Aviso a quien la pidió: la solicitud está terminada. */
     async sendStrategyRequestDone(to: string, data: { name: string; storeName: string; title: string; response: string | null }): Promise<void> {
         await this.deliver({

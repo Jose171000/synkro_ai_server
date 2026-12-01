@@ -11,7 +11,7 @@ export const LADOS = ['synkro', 'cliente'] as const;
 export type LadoDeTarea = typeof LADOS[number];
 export const EJECUTORES = ['persona', 'ia'] as const;
 export type Ejecutor = typeof EJECUTORES[number];
-export type OrigenDeTarea = 'manual' | 'reunion' | 'solicitud';
+export type OrigenDeTarea = 'manual' | 'reunion' | 'solicitud' | 'cliente';
 
 /** Un pendiente de una tienda gestionada. */
 @Entity('strategy_tasks')

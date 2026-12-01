@@ -58,6 +58,12 @@ const TABLA: Record<string, string> = {
     'Reuniones POST /estrategia/reuniones': 'reuniones.reservar',
     'Reuniones DELETE /estrategia/reuniones/:id': 'reuniones.reservar',
     'Plan PUT /estrategia/plan/objetivo': 'estrategia.ver',
+    // El cliente con permiso de aprobar propone; la agencia lo deja en vigor (se comprueba en el servicio).
+    'Plan POST /estrategia/plan/objetivo/entender': 'estrategia.aprobar',
+    'Plan POST /estrategia/plan/objetivo/proponer': 'estrategia.aprobar',
+    // Solo la agencia (se comprueba en el servicio).
+    'Plan POST /estrategia/plan/objetivo/propuesta/aprobar': 'estrategia.ver',
+    'Plan POST /estrategia/plan/objetivo/propuesta/rechazar': 'estrategia.ver',
     'Plan POST /estrategia/plan/proyectos': 'estrategia.ver',
     'Plan PATCH /estrategia/plan/proyectos/:id': 'estrategia.ver',
     'Plan DELETE /estrategia/plan/proyectos/:id': 'estrategia.ver',
