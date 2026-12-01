@@ -25,3 +25,13 @@ describe('descripción que va a Ripley', () => {
         expect(descripcionParaRipley({ descriptionHtml: FICHA, _ia: ['descriptionHtml'], ripley: { description: 'solo texto' } }, {})).toBe(FICHA);
     });
 });
+
+describe('descripción que va a Ripley: lo que la persona edita en Synkro', () => {
+    it('una ficha editada a mano (ya no marcada como de la IA) gana al HTML guardado antes para Ripley', () => {
+        expect(descripcionParaRipley({ descriptionHtml: FICHA, _ia: ['aiTitle'], ripley: { description: TEXTO_CON_ETIQUETAS } }, {})).toBe(FICHA);
+    });
+
+    it('pero una ficha idéntica a la que trajo otro canal no desplaza al HTML propio de Ripley', () => {
+        expect(descripcionParaRipley({ descriptionHtml: FICHA, _ia: [], _importado: { falabella: { description: FICHA } }, ripley: { description: TEXTO_CON_ETIQUETAS } }, {})).toBe(TEXTO_CON_ETIQUETAS);
+    });
+});

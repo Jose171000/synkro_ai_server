@@ -147,6 +147,38 @@ export function armarOfertaParaEnviar(actual: any, cambios: CambiosDeOferta): Re
 }
 
 /**
+ * Las columnas de oferta del CSV de «Productos y ofertas» con lo que la oferta YA tiene en Ripley (OF21). Sirve para actualizar la
+ * ficha de un producto sin tocar su precio, su stock ni su descuento: el archivo trae la oferta idéntica a la de hoy.
+ * Lanza si la oferta no se puede reescribir sin perder datos (precios por canal o por volumen).
+ */
+export function columnasDeOfertaVigente(actual: any): Record<string, string> {
+    const motivo = motivoParaNoTocarOferta(actual);
+    if (motivo) throw new Error(motivo);
+    const d = actual?.discount;
+    const tieneDescuento = hay(d?.discount_price) || hay(d?.price);
+    // Con descuento, el precio de lista es el «origin_price»: el «price» que se lee ya es el rebajado.
+    const precioDeLista = Number(d?.origin_price ?? actual?.all_prices?.[0]?.unit_origin_price ?? actual?.price);
+    if (!Number.isFinite(precioDeLista) || precioDeLista <= 0) throw new Error(`Precio no válido en la oferta de Ripley: ${actual?.price}.`);
+    const t = (v: unknown) => (hay(v) ? String(v) : '');
+    return {
+        price: String(precioDeLista),
+        quantity: t(actual?.quantity ?? 0),
+        state: t(actual.state_code),
+        'price-additional-info': t(actual.price_additional_info),
+        description: t(actual.description),
+        'internal-description': t(actual.internal_description),
+        'min-quantity-alert': t(actual.min_quantity_alert),
+        'available-start-date': t(actual.available_start_date),
+        'available-end-date': t(actual.available_end_date),
+        'logistic-class': t(typeof actual.logistic_class === 'object' ? actual.logistic_class?.code : actual.logistic_class),
+        'leadtime-to-ship': t(actual.leadtime_to_ship),
+        'discount-price': tieneDescuento ? t(d.discount_price ?? d.price) : '',
+        'discount-start-date': tieneDescuento ? t(d.start_date) : '',
+        'discount-end-date': tieneDescuento ? t(d.end_date) : '',
+    };
+}
+
+/**
  * La oferta tal como está hoy, marcada para BORRAR (OF24: update_delete = delete). Solo se quita la oferta de la tienda; el producto
  * sigue en el catálogo de Ripley y se puede volver a ofertar. Pasa por las mismas comprobaciones que un cambio de stock.
  */

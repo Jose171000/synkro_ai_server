@@ -1,10 +1,11 @@
-import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, Optional } from '@nestjs/common';
 import { SyncScope, SyncService } from '../sync.service';
 import { EcommerceSyncService } from '../channels/ecommerce-sync.service';
 import { RipleyApiService } from './ripley-api.service';
 import { RipleyCatalogoService } from './ripley-catalogo.service';
 import { RipleyMarcasService } from './ripley-marcas.service';
-import { skuPermitidoParaRipley } from './ripley-oferta';
+import { columnasDeOfertaVigente, skuPermitidoParaRipley } from './ripley-oferta';
+import { RipleyTurnos } from './ripley-turnos';
 import { armarCsv, columnasDeAtributos, decidirReenvio, EnvioARipley, filaDeRipley, MAX_NOMBRE, ProductoParaRipley, resumenParaSku, SituacionDeEnvio, validarProductoParaRipley } from './ripley-publicacion';
 import { MARCA_GENERICA } from './ripley-marcas';
 import { ajustarAUnaLista } from '../../ai/ripley-atributos';
@@ -31,6 +32,11 @@ export function descripcionParaRipley(attrs: Record<string, any>, p: any): strin
     // La ficha estándar es la que generó la IA (queda marcada en _ia); una ficha HTML traída de otro canal no desplaza al HTML propio de Ripley.
     const estandarDeLaIA = Array.isArray(attrs._ia) && attrs._ia.includes('descriptionHtml');
     if (estandar && estandarDeLaIA) return estandar;
+    // Si el producto lleva el registro de lo escrito por la IA, una ficha que la persona editó a mano en Synkro (ya no figura como de la IA)
+    // sigue siendo la del producto: solo una copia idéntica a la traída de un canal queda por debajo del HTML propio de Ripley.
+    const normalizar = (t: unknown) => String(t ?? '').replace(/s+/g, ' ').trim();
+    const esDeOtroCanal = Object.values<any>(attrs._importado ?? {}).some((i) => normalizar(i?.description) === normalizar(estandar));
+    if (estandar && Array.isArray(attrs._ia) && !esDeOtroCanal) return estandar;
     return String((propiaEsHtml ? propia : '') || estandar || propia || p.aiDescription || p.description || '').trim();
 }
 /** Espera entre reintentos al consultar si un SKU ya existe en Ripley (su límite de peticiones es bajo). */
@@ -43,6 +49,7 @@ const LINEAS_DE_ERROR = 200;
 /** Cómo terminó el envío de los productos de una carga masiva. */
 export interface ResultadoDeLoteARipley {
     importId: string | number | null;
+    productImportId?: string | number | null;
     enviados: { id: string; sku: string }[];
     rechazados: { id: string; sku: string; motivo: string }[];
     /** No se enviaron por algo pasajero (límite de Ripley): se pueden volver a intentar más tarde. */
@@ -91,6 +98,7 @@ export class RipleyPublicacionService {
         private readonly ripley: RipleyApiService,
         private readonly catalogo: RipleyCatalogoService,
         private readonly marcas: RipleyMarcasService,
+        @Optional() private readonly turnos?: RipleyTurnos,
     ) { }
 
     /** Lo que se enviaría, con sus problemas y el CSV. NO envía nada ni escribe en ningún sitio. */
@@ -98,7 +106,7 @@ export class RipleyPublicacionService {
         return (await this.armar(scope, productId, opciones)).vista;
     }
 
-    private async armar(scope: SyncScope, productId: string, opciones: { alGrupo?: boolean; marcaGenericaSiNoVale?: boolean; connectionId?: string }): Promise<{ vista: VistaPreviaDeRipley; filas: Record<string, string>[]; atributos: string[]; familia: any[] }> {
+    private async armar(scope: SyncScope, productId: string, opciones: { alGrupo?: boolean; marcaGenericaSiNoVale?: boolean; connectionId?: string; actualizacion?: boolean }): Promise<{ vista: VistaPreviaDeRipley; filas: Record<string, string>[]; atributos: string[]; familia: any[] }> {
         const genericos: { sku: string; marca: string }[] = [];
         // Sin la lista de marcas cargada todo parecería «no válido»: ahí no se sustituye ninguna.
         const puedeSustituir = !!opciones.marcaGenericaSiNoVale && ((await this.marcas.todas?.())?.length ?? 1) > 0;
@@ -142,6 +150,8 @@ export class RipleyPublicacionService {
             if (ajeno) return sinFilas({ ...base, categoria: { id: categoryId, ruta }, errores: [`El código del grupo de variantes («${grupo.parentSku}») es el SKU de otro producto de la tienda («${ajeno.name}»). Ripley los mezclaría en una sola ficha. Cambia el código del grupo antes de enviarlo.`] });
         }
 
+        // Actualizar lo que ya está en Ripley: se lee la oferta de hoy para mandarla igual (sin tocar precio, stock ni descuento).
+        const existentes = opciones.actualizacion ? await this.yaEnRipley(scope, familia.map((p) => p.sku), opciones.connectionId) : null;
         const productos: VistaPreviaDeRipley['productos'] = [];
         const filas: Record<string, string>[] = [];
         const atributosDeColumna = columnasDeAtributos(campos.campos);
@@ -189,7 +199,21 @@ export class RipleyPublicacionService {
                 atributos,
                 varianteDe: grupo && publicaComo === 'una' ? String(grupo.parentSku ?? '') || null : null,
             };
+            let errorDeOferta: string | null = null;
+            if (existentes) {
+                const viva = existentes.ofertas?.get(p.sku);
+                if (viva) {
+                    try {
+                        producto.ofertaVigente = columnasDeOfertaVigente(viva);
+                        producto.precio = Number(producto.ofertaVigente.price);
+                        producto.stock = Number(producto.ofertaVigente.quantity);
+                    } catch (error: any) { errorDeOferta = String(error?.message ?? 'No se pudo leer la oferta de Ripley.'); }
+                } else if (!existentes.sinComprobar.includes(p.sku)) {
+                    errorDeOferta = 'Este producto todavía no está en Ripley: publícalo primero desde «Preparar para Ripley».';
+                }
+            }
             const problemas = validarProductoParaRipley(producto, camposValidacion);
+            if (errorDeOferta) problemas.errores.unshift(errorDeOferta);
             productos.push({ sku: p.sku, nombre: producto.nombre.toLocaleUpperCase('es'), precio: producto.precio, stock: producto.stock, ...problemas });
             filas.push(filaDeRipley(producto, atributosDeColumna));
         }
@@ -199,7 +223,7 @@ export class RipleyPublicacionService {
         // la función tomaría por defecto la lista del envío de stock (RIPLEY_PUSH_SKUS, que puede ser «*») y abriría la publicación a todos.
         const skusNoPermitidos = familia.map((p) => p.sku).filter((sku) => !skuPermitidoParaRipley(sku, process.env.RIPLEY_PUBLISH_SKUS ?? ''));
         // ¿Alguno de estos SKU ya existe en Ripley? Entonces el envío actualizaría esa ficha (no crearía una nueva): se avisa antes.
-        const { yaEnRipley, sinComprobar } = await this.yaEnRipley(scope, familia.map((p) => p.sku), opciones.connectionId);
+        const { yaEnRipley, sinComprobar } = existentes ?? await this.yaEnRipley(scope, familia.map((p) => p.sku), opciones.connectionId);
         for (const e of yaEnRipley) {
             productos.find((x) => x.sku === e.sku)?.avisos.push(`Este SKU ya está en Ripley (oferta ${e.offerId ?? '—'}${e.titulo ? ` · «${e.titulo}»` : ''}): enviarlo actualizaría esa ficha en vez de crear una nueva.`);
         }
@@ -226,18 +250,20 @@ export class RipleyPublicacionService {
      * SKU de la lista que ya existen como oferta en Ripley. Solo consulta. «No existe» solo se afirma cuando Ripley lo dice
      * expresamente; cualquier otro fallo (límite de peticiones, red caída) deja el SKU en `sinComprobar`, nunca como «libre».
      */
-    async yaEnRipley(scope: SyncScope, skus: string[], connectionId?: string): Promise<{ yaEnRipley: VistaPreviaDeRipley['yaEnRipley']; sinComprobar: string[] }> {
+    async yaEnRipley(scope: SyncScope, skus: string[], connectionId?: string): Promise<{ yaEnRipley: VistaPreviaDeRipley['yaEnRipley']; sinComprobar: string[]; ofertas?: Map<string, any> }> {
         let auth;
         try { auth = this.ecommerce.authOf(await this.sync.resolveConnection(scope.storeId, 'ripley', connectionId)); } catch { return { yaEnRipley: [], sinComprobar: [...skus] }; }
         const esperar = (ms: number) => new Promise((ok) => setTimeout(ok, ms));
         const yaEnRipley: VistaPreviaDeRipley['yaEnRipley'] = [];
         const sinComprobar: string[] = [];
+        const ofertas = new Map<string, any>();
         for (const sku of skus) {
             let resuelto = false;
             for (let intento = 0; intento < 3 && !resuelto; intento++) {
                 try {
                     const o = await this.ripley.ofertaPorSku(auth, sku);
                     yaEnRipley.push({ sku, offerId: o?.offer_id ?? null, productSku: o?.product_sku ?? null, titulo: o?.product_title ?? null });
+                    ofertas.set(sku, o);
                     resuelto = true;
                 } catch (e: any) {
                     const mensaje = String(e?.message ?? '');
@@ -247,7 +273,7 @@ export class RipleyPublicacionService {
             }
             if (!resuelto) sinComprobar.push(sku);
         }
-        return { yaEnRipley, sinComprobar };
+        return { yaEnRipley, sinComprobar, ofertas };
     }
 
     /** El primer producto de la lista que ya se envió a Ripley y no se puede reenviar (pendiente o ya procesado), o null. */
@@ -325,6 +351,7 @@ export class RipleyPublicacionService {
         try {
             const conexion = await this.sync.resolveConnection(scope.storeId, 'ripley', opciones.connectionId);
             r = await this.ripley.importarProductosYOfertas(this.ecommerce.authOf(conexion), vista.csv);
+            await this.turnos?.marcarEnvio(conexion.id);
             // Se anota en el producto ANTES de soltar el cerrojo: desde este instante cualquier reenvío queda bloqueado.
             const familia: any[] = opciones.alGrupo ? await this.sync.familiaDe(scope, productId) : [await this.sync.findScopedProduct(scope, productId)];
             await this.anotarEnvio(familia, { importId: r.importId, productImportId: r.productImportId, enviadoEn: new Date().toISOString() });
@@ -342,7 +369,8 @@ export class RipleyPublicacionService {
      * así que de a uno no se puede). Cada producto, o grupo de variantes, pasa las mismas comprobaciones que al publicarlo a mano;
      * el que no las pasa se queda fuera con su motivo y los demás salen. La carga masiva en un canal es la confirmación.
      */
-    async publicarLote(scope: SyncScope, productIds: string[], connectionId: string): Promise<ResultadoDeLoteARipley> {
+    async publicarLote(scope: SyncScope, productIds: string[], connectionId: string, opciones: { actualizacion?: boolean } = {}): Promise<ResultadoDeLoteARipley> {
+        const actualizar = !!opciones.actualizacion;
         const r: ResultadoDeLoteARipley = { importId: null, enviados: [], rechazados: [], porReintentar: [], genericos: [] };
         const pedidos = [...new Set(productIds)];
         const vistos = new Set<string>();
@@ -364,15 +392,20 @@ export class RipleyPublicacionService {
                 familia.forEach((p) => { this.enVuelo.add(p.sku); cerrados.push(p.sku); });
 
                 let armado;
-                try { armado = await this.armar(scope, familia[0].id, { alGrupo: familia.length > 1, marcaGenericaSiNoVale: true, connectionId }); }
+                try { armado = await this.armar(scope, familia[0].id, { alGrupo: familia.length > 1, marcaGenericaSiNoVale: !actualizar, connectionId, actualizacion: actualizar }); }
                 catch (error: any) { rechazar(() => String(error?.message ?? 'no se pudo preparar el envío')); continue; }
                 const { vista } = armado;
                 if (vista.errores.length) { rechazar(() => vista.errores.join(' ')); continue; }
                 if (vista.skusNoPermitidos.length) { rechazar(() => `SKU fuera de la lista de publicación permitida (RIPLEY_PUBLISH_SKUS): ${vista.skusNoPermitidos.join(', ')}.`); continue; }
-                if (vista.bloqueo) { rechazar(() => vista.bloqueo!.motivo); continue; }
+                // Al actualizar, un envío anterior ya procesado no bloquea (de eso se trata); uno todavía en proceso espera su turno.
+                if (vista.bloqueo && !(actualizar && vista.bloqueo.situacion === 'procesado')) {
+                    if (actualizar && vista.bloqueo.situacion === 'pendiente') r.porReintentar.push(...familia.map((p) => p.id));
+                    else rechazar(() => vista.bloqueo!.motivo);
+                    continue;
+                }
                 if (vista.sinComprobar.length) { r.porReintentar.push(...familia.map((p) => p.id)); continue; }
                 // Nunca se pisa una ficha que ya está en Ripley sin que una persona lo confirme.
-                if (vista.yaEnRipley.length) { rechazar(() => `Ya existe en Ripley (${vista.yaEnRipley.map((e) => e.sku).join(', ')}): no se envió para no pisar esa ficha. Si quieres actualizarla, publícala desde el producto.`); continue; }
+                if (vista.yaEnRipley.length && !actualizar) { rechazar(() => `Ya existe en Ripley (${vista.yaEnRipley.map((e) => e.sku).join(', ')}): no se envió para no pisar esa ficha. Si quieres actualizarla, publícala desde el producto.`); continue; }
                 if (!vista.puedeEnviar) {
                     rechazar((p) => vista.productos.find((x) => x.sku === p.sku)?.errores.join(' ') || 'Otra variante del mismo producto tiene datos por corregir.');
                     continue;
@@ -398,6 +431,8 @@ export class RipleyPublicacionService {
                 return r;
             }
             r.importId = envio.importId;
+            r.productImportId = envio.productImportId;
+            await this.turnos?.marcarEnvio(connectionId);
             await this.anotarEnvio(productos, { importId: envio.importId, productImportId: envio.productImportId, enviadoEn: new Date().toISOString() });
             try { await this.sync.registrarEnvioARipley(productos.map((p) => p.id), conexion.id); } catch (error: any) { this.logger.warn(`No se pudo registrar el envío a Ripley en la lista de publicaciones: ${error?.message}`); }
             r.enviados = productos.map((p) => ({ id: p.id, sku: p.sku }));

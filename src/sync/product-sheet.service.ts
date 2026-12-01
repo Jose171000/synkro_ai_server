@@ -1,3 +1,4 @@
+import { RipleyActualizacionService, ProgramacionDeRipley } from './ripley/ripley-actualizacion.service';
 import { BadRequestException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -92,6 +93,7 @@ export class ProductSheetService {
         @InjectRepository(Product)
         private readonly products: Repository<Product>,
         @Optional() private readonly ripleyCatalogo?: RipleyCatalogoService,
+        @Optional() private readonly ripleyActualizacion?: RipleyActualizacionService,
     ) { }
 
     async getSheet(scope: SyncScope, productId: string) {
@@ -458,18 +460,22 @@ export class ProductSheetService {
         if (!hayAlgo) throw new BadRequestException('No hay nada común que guardar: lo que cambia entre variantes (color, talla, precio, nombre) se edita en cada una.');
 
         const destinos = new Set<string>();
+        let ripleyDelGrupo: ProgramacionDeRipley | null = null;
         let i = 0;
         for (const v of variantes) {
             await this.saveSheet(scope, v.id, comun, { programar: false });
             const canales = await this.sync.scheduleContentSync(v.id, 45_000 + i * 4_000);
             canales.forEach((c) => destinos.add(c.marketplace));
+            const ripley = await this.ripleyActualizacion?.programar(scope, v.id).catch(() => null) ?? null;
+            if (ripley && ripleyDelGrupo?.estado !== 'programado') ripleyDelGrupo = ripley;
+            if (ripley?.estado === 'programado') destinos.add('ripley');
             i++;
         }
         // El título común es también el nombre del grupo: de ahí sale el nombre compartido de las variantes agrupadas.
         if (comun.aiTitle !== undefined && comun.aiTitle.trim()) {
             await this.products.manager.update('product_groups', { id: groupId }, { name: comun.aiTitle.trim().slice(0, 250) });
         }
-        return { saved: true, variantes: variantes.length, willUpdate: [...destinos] };
+        return { saved: true, variantes: variantes.length, willUpdate: [...destinos], ...(ripleyDelGrupo ? { ripley: ripleyDelGrupo } : {}) };
     }
 
     /** Guarda los cambios y programa el envío automático a los canales donde está publicado. */
@@ -530,7 +536,9 @@ export class ProductSheetService {
         // Guardar solo precios no toca el contenido de los canales.
         const soloPrecios = !!dto.prices && Object.keys(dto).every((k) => k === 'prices');
         const canales = soloPrecios || opciones.programar === false ? [] : await this.sync.scheduleContentSync(productId);
-        return { saved: true, willUpdate: canales.map((c) => c.marketplace), pricesSent: preciosEnviados };
+        // Ripley: el cambio se junta con los demás y sale en el próximo envío (Ripley admite uno cada 15 minutos por cuenta).
+        const ripley = soloPrecios || opciones.programar === false ? null : await this.ripleyActualizacion?.programar(scope, productId).catch(() => null) ?? null;
+        return { saved: true, willUpdate: [...canales.map((c) => c.marketplace), ...(ripley?.estado === 'programado' ? ['ripley'] : [])], pricesSent: preciosEnviados, ...(ripley ? { ripley } : {}) };
     }
 
     /**

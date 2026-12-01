@@ -265,3 +265,59 @@ describe('envío de una carga masiva (un solo archivo)', () => {
         expect(resumenParaSku(estado, 'B2')?.resumen).toBe('con-errores');
     });
 });
+
+describe('actualizar en Ripley un producto ya publicado (publicarLote en modo actualización)', () => {
+    const viva = { offer_id: 5, shop_sku: 'BP000007', product_sku: 'PMP1', price: 80, quantity: 7, state_code: '11', all_prices: [{ unit_origin_price: 100 }], discount: { discount_price: 80, origin_price: 100, start_date: '2026-12-01T05:00:00Z', end_date: '2026-12-31T05:00:00Z' } };
+    const encender = () => { process.env.RIPLEY_PUBLISH_ENABLED = 'true'; process.env.RIPLEY_PUBLISH_SKUS = 'BP000007'; };
+
+    it('envía la ficha nueva con el precio, el stock y el descuento que Ripley ya tiene (no los de Synkro)', async () => {
+        encender();
+        const { service, ripley, p } = construir();
+        ripley.ofertaPorSku.mockResolvedValue(viva);
+        p.aiAttributes = { ...p.aiAttributes, ripley_envio: { importId: 1, productImportId: 2, enviadoEn: '2026-11-30T15:00:00Z' } };
+        const r = await service.publicarLote(SCOPE, ['p1'], 'c1', { actualizacion: true });
+
+        expect(r.rechazados).toEqual([]);
+        expect(r.enviados).toEqual([{ id: 'p1', sku: 'BP000007' }]);
+        expect(r.importId).toBe(77);
+        expect(r.productImportId).toBe(88);
+        const csv: string = ripley.importarProductosYOfertas.mock.calls[0][1];
+        expect(csv).toContain('<p>Ficha</p>');
+        // Synkro tiene precio 99 y stock 4: no deben viajar; sí el 100 de lista, el stock 7 y la rebaja de 80.
+        const [cabecera, fila] = csv.trim().split('\r\n').map((l) => l.split(';'));
+        const col = (n: string) => fila[cabecera.indexOf(n)];
+        expect(col('price')).toBe('100');
+        expect(col('quantity')).toBe('7');
+        expect(col('discount-price')).toBe('80');
+    });
+
+    it('un producto que todavía no está en Ripley no se envía como actualización', async () => {
+        encender();
+        const { service, ripley } = construir();
+        const r = await service.publicarLote(SCOPE, ['p1'], 'c1', { actualizacion: true });
+        expect(r.enviados).toEqual([]);
+        expect(r.rechazados[0].motivo).toContain('todavía no está en Ripley');
+        expect(ripley.importarProductosYOfertas).not.toHaveBeenCalled();
+    });
+
+    it('si el envío anterior sigue en proceso en Ripley, espera su turno en vez de rechazarlo', async () => {
+        encender();
+        const { service, ripley, p } = construir();
+        ripley.ofertaPorSku.mockResolvedValue(viva);
+        ripley.estadoDeImportacion.mockResolvedValue({ status: 'RUNNING' });
+        p.aiAttributes = { ...p.aiAttributes, ripley_envio: { importId: 1, productImportId: 2, enviadoEn: new Date().toISOString() } };
+        const r = await service.publicarLote(SCOPE, ['p1'], 'c1', { actualizacion: true });
+        expect(r.porReintentar).toEqual(['p1']);
+        expect(r.rechazados).toEqual([]);
+        expect(ripley.importarProductosYOfertas).not.toHaveBeenCalled();
+    });
+
+    it('con precios por canal en Ripley no toca la oferta y lo explica', async () => {
+        encender();
+        const { service, ripley } = construir();
+        ripley.ofertaPorSku.mockResolvedValue({ ...viva, all_prices: [{ channel_code: 'web', unit_origin_price: 100 }] });
+        const r = await service.publicarLote(SCOPE, ['p1'], 'c1', { actualizacion: true });
+        expect(r.rechazados[0].motivo).toContain('precios por canal');
+        expect(ripley.importarProductosYOfertas).not.toHaveBeenCalled();
+    });
+});

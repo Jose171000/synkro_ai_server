@@ -59,6 +59,8 @@ export interface ProductoParaRipley {
     varianteDe?: string | null;
     ean?: string | null;
     keywords?: string[];
+    /** Al actualizar un producto que ya está en Ripley: las columnas de su oferta tal como están allá (precio, stock y descuento no cambian). */
+    ofertaVigente?: Record<string, string> | null;
 }
 
 export interface ProblemasDePublicacion {
@@ -157,6 +159,7 @@ export function filaDeRipley(p: ProductoParaRipley, columnasDeAtributos: string[
         state: ESTADO_NUEVO,
         'update-delete': 'UPDATE',
     };
+    if (p.ofertaVigente) Object.assign(fila, p.ofertaVigente);
     imagenes.slice(1).forEach((u, i) => { fila[`imagen${i + 2}`] = u; });
     for (const codigo of columnasDeAtributos) fila[codigo] = texto(p.atributos?.[codigo]);
     return fila;

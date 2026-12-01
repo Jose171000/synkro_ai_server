@@ -1,3 +1,6 @@
+import { COLA_DE_ACTUALIZACION_RIPLEY, RipleyActualizacionService } from './ripley/ripley-actualizacion.service';
+import { RipleyActualizacionProcessor } from './ripley/ripley-actualizacion.processor';
+import { RipleyTurnos } from './ripley/ripley-turnos';
 import { COLA_DE_RETIRO, RetiroMasivoService } from './retiro-masivo.service';
 import { RetiroMasivoProcessor } from './retiro-masivo.processor';
 import { Module } from '@nestjs/common';
@@ -53,11 +56,12 @@ import { Product } from '../products/entities/product.entity';
         TypeOrmModule.forFeature([MarketplaceCategory, MarketplaceValueList, MarketplaceConnection, ListingLink, MarketplaceOrder, MarketplaceFeed, SyncChangeRequest, Product, ProductGroup, User, Store, StoreMember]),
         BullModule.registerQueue({ name: 'marketplace-sync-queue' }),
         BullModule.registerQueue({ name: COLA_DE_RETIRO }),
+        BullModule.registerQueue({ name: COLA_DE_ACTUALIZACION_RIPLEY }),
         NotificationsModule,
         StoresModule,
     ],
     controllers: [SyncController],
-    providers: [SyncService, ChangeRequestsService, OrdersQueryService, ManualSalesService, SyncProcessor, MeliApiService, YavendioApiService, YavendioSyncService, YavendioCatalogImportService, YavendioOrdersService, FalabellaApiService, WooApiService, WooPublicacionService, WooCategoriasService, ShopifyApiService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, SaleAlertsService, ProductSheetService, PublicacionMasivaService, ListingActionsService, ProductOverviewService, FalabellaVariantImportService, FalabellaPublicPageService, CredentialsEncryptionService, SectionAccessGuard, RetiroMasivoService, RetiroMasivoProcessor],
-    exports: [SyncService, OrdersQueryService, ChangeRequestsService, YavendioApiService, FalabellaApiService, MeliApiService, ProductSheetService, ProductOverviewService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, ListingActionsService, PublicacionMasivaService],
+    providers: [SyncService, ChangeRequestsService, OrdersQueryService, ManualSalesService, SyncProcessor, MeliApiService, YavendioApiService, YavendioSyncService, YavendioCatalogImportService, YavendioOrdersService, FalabellaApiService, WooApiService, WooPublicacionService, WooCategoriasService, ShopifyApiService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, SaleAlertsService, ProductSheetService, PublicacionMasivaService, ListingActionsService, ProductOverviewService, FalabellaVariantImportService, FalabellaPublicPageService, CredentialsEncryptionService, SectionAccessGuard, RetiroMasivoService, RetiroMasivoProcessor, RipleyTurnos, RipleyActualizacionService, RipleyActualizacionProcessor],
+    exports: [RipleyTurnos, SyncService, OrdersQueryService, ChangeRequestsService, YavendioApiService, FalabellaApiService, MeliApiService, ProductSheetService, ProductOverviewService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, ListingActionsService, PublicacionMasivaService],
 })
 export class SyncModule { }
