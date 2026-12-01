@@ -19,6 +19,18 @@ export class Meeting {
     @Column({ type: 'varchar', length: 30 })
     reason: string;
 
+    /** Con quién del equipo de Synkro quiso reunirse quien reservó. */
+    @ManyToOne(() => User, { onDelete: 'SET NULL', nullable: true })
+    withUser: User | null;
+
+    /** La tarea del tablero sobre la que se quiere hablar. */
+    @Column({ type: 'uuid', nullable: true })
+    taskId: string | null;
+
+    /** Lo que quien reservó quiere tratar, en sus palabras. */
+    @Column({ type: 'varchar', length: 300, nullable: true })
+    topic: string | null;
+
     @Column({ type: 'timestamptz' })
     startAt: Date;
 

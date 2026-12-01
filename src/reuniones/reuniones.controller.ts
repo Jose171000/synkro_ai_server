@@ -1,6 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiOperation, ApiTags } from '@nestjs/swagger';
-import { IsISO8601, IsString, MaxLength } from 'class-validator';
+import { IsISO8601, IsInt, IsOptional, IsString, IsUUID, MaxLength } from 'class-validator';
 import type { Response } from 'express';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -19,6 +19,23 @@ export class ReservarDto {
     @IsString()
     @MaxLength(30)
     reason: string;
+
+    @IsOptional()
+    @IsInt()
+    minutes?: number;
+
+    @IsOptional()
+    @IsUUID()
+    withUserId?: string;
+
+    @IsOptional()
+    @IsUUID()
+    taskId?: string;
+
+    @IsOptional()
+    @IsString()
+    @MaxLength(300)
+    topic?: string;
 }
 
 /** Reuniones de la tienda activa. */
@@ -68,15 +85,15 @@ export class ReunionesController {
     @Get('horarios')
     @RequirePermission('reuniones.reservar')
     @ApiOperation({ summary: 'Horarios libres del calendario de la agencia (sin decir qué los ocupa)' })
-    horarios() {
-        return this.reuniones.horarios();
+    horarios(@Query('minutos') minutos?: string) {
+        return this.reuniones.horarios(new Date(), Number(minutos) || undefined);
     }
 
     @Post()
     @RequirePermission('reuniones.reservar')
     @ApiOperation({ summary: 'Reserva un horario: crea el evento con Meet y transcripción automática' })
     reservar(@Body() dto: ReservarDto, @Req() req) {
-        return this.reuniones.reservar(req.user.id, req.store.storeId, dto.start, dto.reason);
+        return this.reuniones.reservar(req.user.id, req.store.storeId, dto.start, dto.reason, { minutos: dto.minutes, conQuien: dto.withUserId, tareaId: dto.taskId, tema: dto.topic });
     }
 
     @Delete(':id')
