@@ -1,3 +1,4 @@
+import { varianteDe, variantesVendidas } from '../sync/variante-vendida';
 import { agruparVentas, direccionDePublicacion } from './ganadoras';
 import { Injectable, NotFoundException } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -202,6 +203,8 @@ export class DashboardInsightsService {
         const fotoPorProducto = new Map<string, string>();
         for (const e of enlaces) if (e.imageUrl && !fotoPorProducto.has(e.product.id)) fotoPorProducto.set(e.product.id, e.imageUrl);
 
+        const vendidas = await variantesVendidas(this.orders, scope.storeId, skus);
+
         return filas.map(f => {
             const producto = porSku.get(f.sku);
             const unidades = Number(f.unidades);
@@ -211,6 +214,8 @@ export class DashboardInsightsService {
             return {
                 sku: f.sku,
                 nombre: producto?.name ?? f.title,
+                /** Color, talla… de este SKU. */
+                variante: varianteDe(producto?.variantValues, vendidas.get(f.sku.trim().toLowerCase())),
                 unidades,
                 importe: redondear(Number(f.importe)),
                 /** Canal donde más ingresó este producto (con su porcentaje) y todos los canales donde se vendió. */

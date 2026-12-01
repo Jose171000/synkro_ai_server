@@ -1,3 +1,4 @@
+import { varianteDe, variantesVendidas } from '../sync/variante-vendida';
 import { Injectable } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Brackets, In, Repository } from 'typeorm';
@@ -463,6 +464,9 @@ export class ReportsService {
             }
         }
 
+        // Qué variante es cada SKU, aunque el producto no esté agrupado en Synkro: lo que el canal anotó en sus ventas.
+        const vendidas = await variantesVendidas(this.orderRepository, storeId, [...acumulado.keys()].map((k) => porId.get(k)?.sku ?? dePropia.get(k)?.sku));
+
         const totalIngresos = [...acumulado.values()].reduce((t, a) => t + a.ingresos, 0);
         const totalUnidades = [...acumulado.values()].reduce((t, a) => t + a.unidades, 0);
         const items = [...acumulado.values()].map((a) => {
@@ -474,7 +478,7 @@ export class ReportsService {
                 productId: producto?.id ?? null,
                 sku: producto?.sku ?? propia?.sku ?? null,
                 name: producto?.name ?? propia?.titulo ?? 'Producto sin nombre',
-                variant: producto?.variantValues ? Object.values(producto.variantValues).join(' / ') : null,
+                variant: varianteDe(producto?.variantValues, vendidas.get(String(producto?.sku ?? propia?.sku ?? '').trim().toLowerCase())),
                 imageUrl: producto ? (producto.images?.[0]?.url ?? fotoDeEnlace.get(producto.id) ?? null) : null,
                 units: a.unidades,
                 revenue: a.ingresos,

@@ -47,7 +47,7 @@ describe('productos ganadores', () => {
         expect(s).toMatchObject({ units: 3, revenue: 1650, stock: 6, share: 89.2 });
         expect(s.estimate).toMatchObject({ estado: 'critico', porDia: 1, dias: 6, recomendacion: 'Repón ya', sugerido: 24 });
         const l = r.items.find((i) => i.sku === 'LCH-1')!;
-        expect(l).toMatchObject({ name: 'Lonchera', variant: 'Rosada', imageUrl: 'https://img/l.jpg' });
+        expect(l).toMatchObject({ name: 'Lonchera', variant: 'Color: Rosada', imageUrl: 'https://img/l.jpg' });
         expect(l.estimate.estado).toBe('suficiente');
     });
 
