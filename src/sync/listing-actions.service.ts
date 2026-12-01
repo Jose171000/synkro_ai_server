@@ -89,7 +89,8 @@ export class ListingActionsService {
         return this.aplicarAEnlaces(enlaces, accion);
     }
 
-    private async aplicarAEnlaces(enlaces: ListingLink[], accion: AccionDeCanal): Promise<{ results: ResultadoDeCanal[]; message: string }> {
+    /** Aplica la acción a esas publicaciones (ya filtradas por tienda). `wooDefinitivo`: al quitar en WooCommerce no pasa por la papelera. */
+    async aplicarAEnlaces(enlaces: ListingLink[], accion: AccionDeCanal, opciones: { wooDefinitivo?: boolean } = {}): Promise<{ results: ResultadoDeCanal[]; message: string }> {
         const resultados: ResultadoDeCanal[] = [];
         let aplicables = 0;
         const deWoo: ListingLink[] = [];
@@ -100,7 +101,7 @@ export class ListingActionsService {
             if (enlace.marketplace === 'woocommerce') { deWoo.push(enlace); continue; }
             resultados.push(await this.aplicar(enlace, accion));
         }
-        if (deWoo.length) resultados.push(...await this.aplicarEnWoo(deWoo, accion));
+        if (deWoo.length) resultados.push(...await this.aplicarEnWoo(deWoo, accion, opciones.wooDefinitivo));
         if (!aplicables) {
             throw new BadRequestException(
                 accion === 'resume' ? 'Ninguna publicación de este producto está pausada.'
@@ -331,7 +332,7 @@ export class ListingActionsService {
      * producto; si es solo sobre algunas, actúa sobre esas variaciones (pausar/reanudar las oculta/muestra; quitar las elimina).
      * Los enlaces se agrupan por producto y cuenta: una llamada por producto (o por lote de variaciones), no una por variante.
      */
-    private async aplicarEnWoo(enlaces: ListingLink[], accion: AccionDeCanal): Promise<ResultadoDeCanal[]> {
+    private async aplicarEnWoo(enlaces: ListingLink[], accion: AccionDeCanal, definitivo = false): Promise<ResultadoDeCanal[]> {
         const resultados: ResultadoDeCanal[] = [];
         const grupos = new Map<string, ListingLink[]>();
         for (const e of enlaces) grupos.set(`${e.connection?.id ?? ''}|${e.externalId}`, [...(grupos.get(`${e.connection?.id ?? ''}|${e.externalId}`) ?? []), e]);
@@ -359,7 +360,7 @@ export class ListingActionsService {
                 let noExiste: boolean;
                 if (!conVariaciones || cubreTodo) {
                     noExiste = accion === 'remove'
-                        ? (await this.woo.moverProductoAPapelera(auth, muestra.externalId)).noExiste
+                        ? (await this.woo.moverProductoAPapelera(auth, muestra.externalId, definitivo)).noExiste
                         : (await this.woo.cambiarEstadoDeProducto(auth, muestra.externalId, accion === 'pause' ? 'draft' : 'publish')).noExiste;
                 } else {
                     const ids = delProducto.map(d => d.variationId!).filter(Boolean);

@@ -1,3 +1,5 @@
+import { COLA_DE_RETIRO, RetiroMasivoService } from './retiro-masivo.service';
+import { RetiroMasivoProcessor } from './retiro-masivo.processor';
 import { Module } from '@nestjs/common';
 import { TypeOrmModule } from '@nestjs/typeorm';
 import { SectionAccessGuard } from '../common/guards/section-access.guard';
@@ -50,11 +52,12 @@ import { Product } from '../products/entities/product.entity';
     imports: [
         TypeOrmModule.forFeature([MarketplaceCategory, MarketplaceValueList, MarketplaceConnection, ListingLink, MarketplaceOrder, MarketplaceFeed, SyncChangeRequest, Product, ProductGroup, User, Store, StoreMember]),
         BullModule.registerQueue({ name: 'marketplace-sync-queue' }),
+        BullModule.registerQueue({ name: COLA_DE_RETIRO }),
         NotificationsModule,
         StoresModule,
     ],
     controllers: [SyncController],
-    providers: [SyncService, ChangeRequestsService, OrdersQueryService, ManualSalesService, SyncProcessor, MeliApiService, YavendioApiService, YavendioSyncService, YavendioCatalogImportService, YavendioOrdersService, FalabellaApiService, WooApiService, WooPublicacionService, WooCategoriasService, ShopifyApiService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, SaleAlertsService, ProductSheetService, PublicacionMasivaService, ListingActionsService, ProductOverviewService, FalabellaVariantImportService, FalabellaPublicPageService, CredentialsEncryptionService, SectionAccessGuard],
+    providers: [SyncService, ChangeRequestsService, OrdersQueryService, ManualSalesService, SyncProcessor, MeliApiService, YavendioApiService, YavendioSyncService, YavendioCatalogImportService, YavendioOrdersService, FalabellaApiService, WooApiService, WooPublicacionService, WooCategoriasService, ShopifyApiService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, SaleAlertsService, ProductSheetService, PublicacionMasivaService, ListingActionsService, ProductOverviewService, FalabellaVariantImportService, FalabellaPublicPageService, CredentialsEncryptionService, SectionAccessGuard, RetiroMasivoService, RetiroMasivoProcessor],
     exports: [SyncService, OrdersQueryService, ChangeRequestsService, YavendioApiService, FalabellaApiService, MeliApiService, ProductSheetService, ProductOverviewService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService],
 })
 export class SyncModule { }

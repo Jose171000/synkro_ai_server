@@ -254,9 +254,9 @@ export class WooApiService implements ChannelClient {
     }
 
     /** Manda un producto a la papelera de WordPress (no se borra: se puede restaurar desde allí). */
-    async moverProductoAPapelera(auth: ChannelAuth, productoId: string): Promise<{ noExiste: boolean }> {
+    async moverProductoAPapelera(auth: ChannelAuth, productoId: string, definitivo = false): Promise<{ noExiste: boolean }> {
         const http = this.cliente(auth);
-        const r = await this.llamar(() => http.delete(`/products/${productoId}`, { params: { force: false } }), { toleraNoExiste: true });
+        const r = await this.llamar(() => http.delete(`/products/${productoId}`, { params: { force: definitivo } }), { toleraNoExiste: true });
         return { noExiste: !!r.noExiste };
     }
 

@@ -1,3 +1,8 @@
+import { RetiroMasivoService } from './retiro-masivo.service';
+import { RetiroMasivoDto } from './dto/retiro-masivo.dto';
+import { RolesGuard } from '../auth/guards/roles.guard';
+import { Roles } from '../auth/decorators/roles.decorator';
+import { UserRole } from '../users/user-role';
 import { BadRequestException, Body, Controller, Delete, Get, HttpCode, HttpStatus, NotFoundException, Param, Patch, Post, Put, Query, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { ApiBearerAuth, ApiExcludeEndpoint, ApiHeader, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
@@ -88,7 +93,41 @@ export class SyncController {
         private readonly ripleyMarcas: RipleyMarcasService,
         private readonly ripleyCatalogo: RipleyCatalogoService,
         private readonly ripleyPublicacion: RipleyPublicacionService,
+        private readonly retiroMasivo: RetiroMasivoService,
     ) { }
+
+    // ── Retiro masivo (solo superadmin) ──────────────────────────
+
+    @Get('mass-removal/preview')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @RequirePermission('canales.publicar')
+    @ApiOperation({ summary: 'Lo que la tienda tiene publicado en cada cuenta, para retirarlo en masa. No cambia nada.' })
+    massRemovalPreview(@Req() req) {
+        return this.retiroMasivo.vistaPrevia(scopeOf(req));
+    }
+
+    @Get('mass-removal/status')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @RequirePermission('canales.publicar')
+    @ApiOperation({ summary: 'Cómo va o cómo terminó el último retiro masivo de la tienda' })
+    massRemovalStatus(@Req() req) {
+        return this.retiroMasivo.estado(scopeOf(req));
+    }
+
+    @Post('mass-removal')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @RequirePermission('canales.publicar')
+    @ApiOperation({ summary: 'Pausa o quita en masa las publicaciones de la tienda en las cuentas elegidas (en segundo plano)' })
+    massRemoval(@Body() dto: RetiroMasivoDto, @Req() req) {
+        const { confirmacion, ...pedido } = dto;
+        return this.retiroMasivo.iniciar(scopeOf(req), pedido, confirmacion);
+    }
 
     // ── Connections ──────────────────────────────────────────────
 

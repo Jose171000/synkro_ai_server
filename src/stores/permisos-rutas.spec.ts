@@ -66,6 +66,10 @@ const TABLA: Record<string, string> = {
     'Estrategia DELETE /estrategia/tareas/:id': 'estrategia.ver',
     'Estrategia POST /estrategia/tareas/:id/revision': 'estrategia.aprobar',
     'Sync GET /sync/connections': 'canales.ver',
+    // Además solo superadmin (RolesGuard).
+    'Sync GET /sync/mass-removal/preview': 'canales.publicar',
+    'Sync GET /sync/mass-removal/status': 'canales.publicar',
+    'Sync POST /sync/mass-removal': 'canales.publicar',
     'Sync GET /sync/ripley/diagnostico': 'canales.conectar',
     'Sync GET /sync/ripley/categorias': 'canales.conectar',
     'Sync GET /sync/ripley/brands': 'canales.publicar',
