@@ -1,7 +1,7 @@
 # MCP de Synkro
 
 Un servidor MCP dentro de la misma app: un asistente (Claude Desktop, Claude Code, Cursor…) puede **consultar** una tienda de Synkro y, si la clave lo permite, **crear productos**.
-Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios de precio, stock y descuento de lo publicado esperan aprobación, y pausar o reanudar actúa al momento (reversible).
+Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios de precio, stock y descuento de lo publicado esperan aprobación, y pausar o reanudar actúa al momento (reversible). Publicar solo se pide: la aprobación es de una persona.
 
 ## Estado
 
@@ -14,7 +14,7 @@ Código: `src/mcp/`. Ninguna herramienta publica, aprueba ni borra; los cambios 
 | 3 | Precio y stock, dejando lo publicado pendiente de aprobación | **Hecha** (probada en producción el 2026-11-29) |
 | 3b | Poner y quitar descuentos, con la misma aprobación | **Hecha** (falta probarla con una clave real) |
 | 4a | Canales: ver qué falta para publicar, pausar y reanudar | **Hecha** (falta probarla con una clave real) |
-| 4b | Canales: publicar, pidiéndolo y aprobándolo una persona en la app | Pendiente (se diseña antes de escribirla) |
+| 4b | Canales: pedir publicar; una persona lo aprueba en la app | **Hecha** (falta probarla con una clave real) |
 | 5 | Gestión: ventas manuales, CRM, cobros, registros | Pendiente |
 | — | OAuth (conectar con un clic, sin copiar claves) | Opcional |
 
@@ -115,19 +115,30 @@ ver_fotos_subidas(subidaId) → direcciones → crear_producto
 
 ## Canales (fase 4a)
 
-Con el permiso `canales.publicar` (no va por defecto; quien creó la clave debe conservar la sección Marketplaces). En el MCP solo sirve para esto: **ninguna herramienta publica ni quita nada de un canal**.
+Con el permiso `canales.publicar` (no va por defecto; quien creó la clave debe conservar la sección Marketplaces). **Ninguna herramienta publica ni quita nada de un canal por sí sola.**
 
 | Herramienta | Qué hace |
 |---|---|
 | `vista_previa_de_publicacion` | Solo lee: por cuenta conectada, qué productos están publicados, en proceso, listos o incompletos (y por qué). Hasta 25 productos; un grupo de variantes cuenta como uno |
 | `pausar_publicaciones` | Saca de la venta **al momento**, en un canal o en todos. Hasta 20 productos por llamada; `todasLasVariantes` para el grupo entero |
 | `reanudar_publicaciones` | Lo vuelve a poner a la venta, al momento |
+| `pedir_publicacion` | **No publica**: deja una solicitud «Publicar» en Marketplaces → Revisión (hasta 20 productos, en UNA cuenta) |
 
 * Pausar en Falabella y Ripley deja el stock en 0; en Mercado Libre pausa la publicación; en WooCommerce la oculta. Es reversible.
 * Solo toca publicaciones de esta tienda en un estado que admita la acción; lo demás se dice por producto.
 * Cada llamada queda en el registro de cambios (`mcp_write_log`) con los ids y el canal.
 * Usa `ListingActionsService` (el mismo código que los botones de la app).
-* Quitar de un canal es definitivo en Mercado Libre: no se ofrece. Publicar llegará como solicitud que aprueba una persona (4b).
+* Quitar de un canal es definitivo en Mercado Libre: no se ofrece.
+
+### Pedir publicar (fase 4b)
+
+`pedir_publicacion` solo crea solicitudes (`sync_change_requests`, campo `publish`, sin migración). Publica una **persona** al aprobarla en Revisión, con el permiso «Aprobar cambios», aunque la tienda tenga el modo revisión apagado.
+
+* Solo pide lo que la vista previa marca «listo» en esa cuenta; lo ya publicado, en proceso o incompleto se cuenta con su motivo. Un grupo de variantes es una sola solicitud.
+* Si la tienda tiene varias cuentas del canal, hay que decir cuál (`cuenta`). Ripley sigue sus interruptores del servidor.
+* Al aprobar se vuelve a comprobar y se publica por el camino de la publicación masiva (`PublicacionMasivaService.publicar`). Si ya no está listo, la solicitud queda con error y el motivo.
+* **Nunca entra en «Aprobar todas»**: `approve-many` omite las de publicar cuando van con otras. La pantalla de Revisión las muestra como «Publicar» con el botón «Aprobar y publicar».
+* Una publicación que falló no se reenvía sola (`reenviar errores` la excluye): se vuelve a pedir.
 
 ## Herramientas de lectura
 

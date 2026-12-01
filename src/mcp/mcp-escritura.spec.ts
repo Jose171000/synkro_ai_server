@@ -119,9 +119,9 @@ describe('fotos por enlace', () => {
 
 describe('herramientas de escritura', () => {
     it('cada una exige su permiso de escritura, ninguno va por defecto, y ninguna está en el MCP de plataforma', () => {
-        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'cambiar_descuento', 'pausar_publicaciones', 'reanudar_publicaciones', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
+        expect(HERRAMIENTAS_DE_ESCRITURA.map((h) => h.name)).toEqual(['cambiar_precio_y_stock', 'cambiar_descuento', 'pausar_publicaciones', 'reanudar_publicaciones', 'pedir_publicacion', 'crear_enlace_para_fotos', 'crear_producto', 'crear_producto_con_variantes', 'agregar_variantes', 'editar_producto', 'generar_contenido_ia']);
         for (const h of HERRAMIENTAS_DE_ESCRITURA) {
-            expect(h.permiso).toBe(['cambiar_precio_y_stock', 'cambiar_descuento'].includes(h.name) ? 'inventario.editar' : ['pausar_publicaciones', 'reanudar_publicaciones'].includes(h.name) ? 'canales.publicar' : 'productos.editar');
+            expect(h.permiso).toBe(['cambiar_precio_y_stock', 'cambiar_descuento'].includes(h.name) ? 'inventario.editar' : ['pausar_publicaciones', 'reanudar_publicaciones', 'pedir_publicacion'].includes(h.name) ? 'canales.publicar' : 'productos.editar');
             expect(h.escribe).toBe(true);
         }
         expect(PERMISOS_MCP).toContain('productos.editar');
@@ -137,7 +137,7 @@ describe('herramientas de escritura', () => {
     async function conectar(permissions: string[], servicios: any) {
         const redis = redisFalso();
         const registro = registroFalso();
-        const mcp = new McpService({} as any, servicios.products, {} as any, {} as any, {} as any, {} as any, {} as any, servicios.groups, servicios.upload, new McpEscriturasService(redis as any, registro as any), servicios.fotos ?? ({ yaSubidas: async () => new Set() } as any), servicios.sync, servicios.canales, servicios.publicacion);
+        const mcp = new McpService({} as any, servicios.products, {} as any, {} as any, {} as any, {} as any, servicios.changes, servicios.groups, servicios.upload, new McpEscriturasService(redis as any, registro as any), servicios.fotos ?? ({ yaSubidas: async () => new Set() } as any), servicios.sync, servicios.canales, servicios.publicacion);
         const [a, b] = InMemoryTransport.createLinkedPair();
         await mcp.crearServidor({ ...acceso, permissions }).connect(a);
         const cliente = new Client({ name: 'test', version: '1' });
@@ -378,7 +378,63 @@ describe('herramientas de escritura', () => {
             expect(r.isError).toBe(true);
             expect(ejecutarPorCanal).not.toHaveBeenCalled();
             const nombres = [...HERRAMIENTAS_DE_ESCRITURA, ...HERRAMIENTAS_DE_CANALES].map((h) => h.name);
-            expect(nombres.filter((n) => /publicar_|^publicar|quitar|eliminar|borrar|aprobar/.test(n))).toEqual([]);
+            expect(nombres.filter((n) => /^publicar|quitar|eliminar|borrar|aprobar/.test(n))).toEqual([]);
+        });
+
+        describe('pedir publicación', () => {
+            const cuentas = [
+                { id: 'c1', marketplace: 'falabella', canal: 'Falabella', cuenta: 'Mi cuenta', soportada: true, motivoNoDisponible: null },
+                { id: 'c2', marketplace: 'ripley', canal: 'Ripley', cuenta: 'Rip', soportada: false, motivoNoDisponible: 'La publicación en Ripley está apagada en el servidor.' },
+            ];
+            const fila = (productId: string, estado: string, extra: any = {}) => ({ productId, etiqueta: `P ${productId.slice(-1)}`, variantes: 1, cuentas: { c1: { estado, enProceso: 0, incompletas: [], ...extra } } });
+            const montarPedido = (productos: any[], cuentasDeVista = cuentas) => {
+                const vista = jest.fn().mockResolvedValue({ cuentas: cuentasDeVista, productos, maximo: 25 });
+                const createPublishRequest = jest.fn().mockResolvedValue({});
+                return { vista, createPublishRequest, servicios: { publicacion: { vista }, changes: { createPublishRequest } } };
+            };
+            const pedir = async (servicios: any, args: any) => llamar('pedir_publicacion', servicios, args);
+
+            it('crea una solicitud por cada producto listo y NO publica; lo demás se cuenta con su motivo', async () => {
+                const B = '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d71'; const C = '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d72'; const D = '3f2b1c9e-8a4d-4f6b-9c1e-2d3a4b5c6d73';
+                const m = montarPedido([fila(ID, 'listo'), fila(B, 'nada'), fila(C, 'incompleto', { incompletas: [{ sku: 'S9', motivos: ['sin fotos'] }] }), fila(D, 'nada', { enProceso: 1 })]);
+                const { datos, registro } = await pedir(m.servicios, { ids: [ID, B, C, D], canal: 'falabella' });
+                expect(m.createPublishRequest).toHaveBeenCalledTimes(1);
+                expect(m.createPublishRequest).toHaveBeenCalledWith({ userId: 'u1', storeId: 's1' }, ID, { marketplace: 'falabella', connectionId: 'c1' });
+                expect(datos.resultados.map((x: any) => x.resultado)).toEqual(['pedida', 'no se hizo', 'no se hizo', 'no se hizo']);
+                expect(datos.resultados[0].detalle).toMatch(/NO se publicó/);
+                expect(datos.resultados[2].falta).toEqual(['S9: sin fotos']);
+                expect(datos.resultados[3].detalle).toMatch(/Ya se está publicando/);
+                expect(registro.filas[0].resumen).toMatchObject({ productos: 4, canal: 'falabella' });
+            });
+
+            it.each([
+                ['un canal sin cuenta conectada', { ids: [ID], canal: 'mercadolibre' }, /no tiene una cuenta de mercadolibre/],
+                ['una cuenta que no se llama así', { ids: [ID], canal: 'falabella', cuenta: 'Otra' }, /llamada «Otra»/],
+                ['un canal apagado en el servidor', { ids: [ID], canal: 'ripley' }, /apagada en el servidor/],
+            ])('no pide nada con %s', async (_n, args, motivo) => {
+                const m = montarPedido([fila(ID, 'listo')]);
+                const { r } = await pedir(m.servicios, args);
+                expect(r.isError).toBe(true);
+                expect(texto(r)).toMatch(motivo);
+                expect(m.createPublishRequest).not.toHaveBeenCalled();
+            });
+
+            it('con varias cuentas del canal obliga a elegir una', async () => {
+                const dos = [cuentas[0], { ...cuentas[0], id: 'c3', cuenta: 'Segunda' }];
+                const m = montarPedido([{ ...fila(ID, 'listo'), cuentas: { c1: { estado: 'listo', enProceso: 0, incompletas: [] }, c3: { estado: 'listo', enProceso: 0, incompletas: [] } } }], dos);
+                const { r } = await pedir(m.servicios, { ids: [ID], canal: 'falabella' });
+                expect(texto(r)).toMatch(/Mi cuenta, Segunda/);
+                const ok = await pedir(m.servicios, { ids: [ID], canal: 'falabella', cuenta: 'segunda' });
+                expect(m.createPublishRequest).toHaveBeenCalledWith(expect.anything(), ID, { marketplace: 'falabella', connectionId: 'c3' });
+                expect(ok.datos.resultados[0].resultado).toBe('pedida');
+            });
+
+            it('una clave sin canales.publicar no la ve', async () => {
+                const m = montarPedido([fila(ID, 'listo')]);
+                const { r } = await llamar('pedir_publicacion', m.servicios, { ids: [ID], canal: 'falabella' }, ['inventario.editar']);
+                expect(r.isError).toBe(true);
+                expect(m.createPublishRequest).not.toHaveBeenCalled();
+            });
         });
 
         it('la vista previa solo lee y resume por cuenta lo que falta', async () => {

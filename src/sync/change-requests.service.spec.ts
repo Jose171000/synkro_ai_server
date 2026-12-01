@@ -147,6 +147,64 @@ describe('modo revisión de la tienda', () => {
     });
 });
 
+describe('solicitudes de publicar', () => {
+    const pedida = { id: 'r1', field: 'publish', marketplace: 'falabella', newValue: 'publicar', status: 'pending', product: { id: 'p1' }, connection: { id: 'c1' } };
+    const publicador = (r: any) => jest.fn().mockResolvedValue(r);
+
+    it('pedir publicar no envía nada y reemplaza a otra pendiente de lo mismo', async () => {
+        const { service, repo, guardadas, cola } = construir();
+        await service.createPublishRequest(SCOPE, 'p1', { marketplace: 'falabella', connectionId: 'c1' });
+        expect(repo.update).toHaveBeenCalledWith(expect.objectContaining({ field: 'publish', status: 'pending' }), expect.objectContaining({ status: 'rejected' }));
+        expect(guardadas[0]).toMatchObject({ field: 'publish', status: 'pending', newValue: 'publicar', store: { id: 't1' }, connection: { id: 'c1' } });
+        expect(cola.add).not.toHaveBeenCalled();
+    });
+
+    it('aprobarla publica en ESA cuenta por el camino de la publicación masiva, sin tocar precio ni stock', async () => {
+        const { service, productos, cola } = construir({ solicitud: pedida, producto: { id: 'p1', price: 10, stock: 3 } });
+        const publicar = publicador({ encoladas: [{}], omitidas: [], message: 'Publicación encolada: 1 envío(s).' });
+        await expect(service.approve('r1', SCOPE, publicar)).resolves.toMatchObject({ status: 'approved', message: expect.stringMatching(/encolada/) });
+        expect(publicar).toHaveBeenCalledWith(SCOPE, 'p1', 'c1');
+        expect(productos.save).not.toHaveBeenCalled();
+        expect(cola.add).not.toHaveBeenCalled();
+    });
+
+    it('si ya no está listo, la solicitud queda con error y el motivo, y no se publica', async () => {
+        const { service, repo } = construir({ solicitud: pedida, producto: { id: 'p1' } });
+        const publicar = publicador({ encoladas: [], omitidas: [{ motivo: 'No está listo (S1: sin fotos).' }], message: 'No se encoló ningún envío.' });
+        await expect(service.approve('r1', SCOPE, publicar)).rejects.toThrow(/sin fotos/);
+        expect(repo.update).toHaveBeenCalledWith({ id: 'r1' }, expect.objectContaining({ status: 'error', resultMessage: expect.stringMatching(/sin fotos/) }));
+    });
+
+    it('si publicar falla (Ripley apagado, cuenta desconectada…) queda con error; sin publicador no se aprueba', async () => {
+        const a = construir({ solicitud: pedida, producto: { id: 'p1' } });
+        await expect(a.service.approve('r1', SCOPE, jest.fn().mockRejectedValue(new BadRequestException('Ripley: apagada.')))).rejects.toThrow(/Ripley/);
+        expect(a.repo.update).toHaveBeenCalledWith({ id: 'r1' }, expect.objectContaining({ status: 'error' }));
+        const b = construir({ solicitud: pedida, producto: { id: 'p1' } });
+        await expect(b.service.approve('r1', SCOPE)).rejects.toThrow(/no se puede aprobar por esta vía/);
+    });
+
+    it('aprobar varias a la vez nunca aprueba una de publicar; sola sí se aprueba', async () => {
+        const { service, repo } = construir({ solicitud: { ...pedida, id: 'r2', field: 'stock', newValue: '5' }, producto: { id: 'p1', stock: 1 } });
+        repo.find.mockResolvedValue([{ id: 'r1' }]);
+        const r = await service.approveMany(['r1', 'r2'], SCOPE);
+        expect(r.omitidas).toEqual([{ id: 'r1', motivo: 'Las solicitudes de publicar se aprueban una por una.' }]);
+        expect(r.aprobadas).toBe(1);
+        const sola = construir({ solicitud: pedida, producto: { id: 'p1' } });
+        await sola.service.approveMany(['r1'], SCOPE);
+        expect(sola.repo.find).not.toHaveBeenCalled();
+    });
+
+    it('reenviar errores no incluye las de publicar', async () => {
+        const { service, repo } = construir();
+        const qb: any = {};
+        for (const m of ['leftJoinAndSelect', 'where', 'andWhere', 'orderBy', 'take']) qb[m] = jest.fn(() => qb);
+        qb.getMany = jest.fn(async () => []);
+        (repo as any).createQueryBuilder = jest.fn(() => qb);
+        await service.reenviarErrores(SCOPE, {});
+        expect(qb.andWhere.mock.calls.map((c: any[]) => c[0])).toContain("r.field <> 'publish'");
+    });
+});
+
 describe('aprobar y rechazar', () => {
     const solicitud = {
         id: 'r1', field: 'price', newValue: '90', marketplace: 'falabella', status: 'pending',

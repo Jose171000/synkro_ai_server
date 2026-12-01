@@ -28,6 +28,9 @@ export function sinMarcaGeneral(valor: string): { valor: string; general: boolea
     return t.endsWith('|g') ? { valor: t.slice(0, -2), general: true } : { valor: t, general: false };
 }
 
+/** Lo que hace falta para publicar al aprobar una solicitud de publicar (lo pone quien llama: evita una dependencia circular). */
+export type Publicador = (scope: ChangeScope, productId: string, connectionId: string) => Promise<{ encoladas: unknown[]; omitidas: { motivo: string }[]; message: string }>;
+
 /** Quién actúa y en qué tienda. */
 export interface ChangeScope {
     userId: string;
@@ -224,8 +227,8 @@ export class ChangeRequestsService {
         if (opts.status && !resueltos.includes(opts.status)) {
             throw new BadRequestException(`Estado inválido. Usa uno de: ${resueltos.join(', ')}.`);
         }
-        if (opts.field && !['price', 'stock', 'promo'].includes(opts.field)) {
-            throw new BadRequestException('Campo inválido. Usa price, stock o promo.');
+        if (opts.field && !['price', 'stock', 'promo', 'publish'].includes(opts.field)) {
+            throw new BadRequestException('Campo inválido. Usa price, stock, promo o publish.');
         }
         const limit = Math.min(Math.max(Math.trunc(Number(opts.limit)) || 50, 1), 200);
         const page = Math.max(Math.trunc(Number(opts.page)) || 1, 1);
@@ -256,7 +259,14 @@ export class ChangeRequestsService {
     async approveMany(ids: string[], scope: ChangeScope) {
         const unicos = [...new Set(ids)];
         const r = { aprobadas: 0, omitidas: [] as { id: string; motivo: string }[] };
+        // Publicar en un canal real nunca se aprueba «en tanda»: una por una, para no publicar sin querer al aprobar precios.
+        const deTanda = new Set<string>();
+        if (unicos.length > 1) {
+            const deLaTanda = await this.repository.find({ where: { id: In(unicos), field: 'publish' }, select: { id: true } });
+            for (const x of deLaTanda) deTanda.add(x.id);
+        }
         for (const id of unicos) {
+            if (deTanda.has(id)) { r.omitidas.push({ id, motivo: 'Las solicitudes de publicar se aprueban una por una.' }); continue; }
             try {
                 await this.approve(id, scope);
                 r.aprobadas++;
@@ -281,6 +291,51 @@ export class ChangeRequestsService {
         return r;
     }
 
+    /**
+     * Pedir que se publique un producto (o su grupo de variantes) en UNA cuenta. No envía nada: espera a que una persona la
+     * apruebe. Reemplaza a otra pendiente de lo mismo.
+     */
+    async createPublishRequest(scope: ChangeScope, productId: string, target: { marketplace: string; connectionId: string }): Promise<SyncChangeRequest> {
+        await this.repository.update(
+            { product: { id: productId }, connection: { id: target.connectionId }, field: 'publish', status: 'pending' },
+            { status: 'rejected', resultMessage: 'Reemplazada por un cambio más reciente.', resolvedAt: new Date() },
+        );
+        return this.repository.save(this.repository.create({
+            product: { id: productId } as Product,
+            store: { id: scope.storeId } as Store,
+            connection: { id: target.connectionId } as MarketplaceConnection,
+            marketplace: target.marketplace,
+            field: 'publish',
+            previousValue: null,
+            newValue: 'publicar',
+            status: 'pending',
+            requestedBy: { id: scope.userId } as User,
+        }));
+    }
+
+    /**
+     * Aprobar una solicitud de publicar: se vuelve a comprobar que el producto siga listo y se publica por el mismo camino de la
+     * publicación masiva (que además respeta los interruptores de Ripley). Si no se puede, la solicitud queda con error y el motivo.
+     */
+    private async aprobarPublicacion(request: SyncChangeRequest, scope: ChangeScope, publicar?: Publicador) {
+        const fallar = async (motivo: string): Promise<never> => {
+            await this.finish(request.id, 'error', motivo.slice(0, 300));
+            throw new BadRequestException(motivo);
+        };
+        if (!publicar) return fallar('Esta solicitud de publicar no se puede aprobar por esta vía.');
+        const connectionId = request.connection?.id;
+        if (!connectionId) return fallar('La cuenta del canal ya no existe.');
+        let r: Awaited<ReturnType<Publicador>>;
+        try {
+            r = await publicar(scope, request.product.id, connectionId);
+        } catch (error: any) {
+            return fallar(String(error?.response?.message ?? error?.message ?? 'No se pudo publicar.'));
+        }
+        if (!r.encoladas.length) return fallar(`No se publicó: ${r.omitidas.map((o) => o.motivo).join(' ')}`);
+        await this.repository.update({ id: request.id }, { resultMessage: 'Publicación en marcha: mira el avance en el estado de la publicación.', resolvedAt: new Date() });
+        return { id: request.id, status: 'approved', message: r.message };
+    }
+
     private async findInStore(id: string, scope: ChangeScope): Promise<SyncChangeRequest> {
         const request = await this.repository.findOne({
             where: [
@@ -294,7 +349,7 @@ export class ChangeRequestsService {
     }
 
     /** Aplica el cambio al producto y lo manda a la cuenta del canal. */
-    async approve(id: string, scope: ChangeScope) {
+    async approve(id: string, scope: ChangeScope, publicar?: Publicador) {
         const request = await this.findInStore(id, scope);
 
         // La transición pendiente → aprobada es atómica: dos clics seguidos
@@ -309,6 +364,8 @@ export class ChangeRequestsService {
             await this.finish(id, 'error', 'El producto ya no existe.');
             throw new NotFoundException('Producto no encontrado');
         }
+
+        if (request.field === 'publish') return this.aprobarPublicacion(request, scope, publicar);
 
         // Un descuento por canal no cambia el producto: solo se manda a esa cuenta (el general de Falabella sí se guarda en el producto).
         const { valor: valorDescuento, general } = sinMarcaGeneral(request.newValue);
@@ -487,7 +544,9 @@ export class ChangeRequestsService {
             .where(new Brackets((b) => b
                 .where('r."storeId" = :storeId', { storeId: scope.storeId })
                 .orWhere('(r."storeId" IS NULL AND r."requestedById" = :userId)', { userId: scope.userId })))
-            .andWhere("r.status = 'error'");
+            .andWhere("r.status = 'error'")
+            // Una publicación que falló no se repite sola: se vuelve a pedir y se aprueba de nuevo.
+            .andWhere("r.field <> 'publish'");
         if (filtro.ids?.length) qb.andWhere('r.id IN (:...ids)', { ids: filtro.ids });
         if (filtro.field) qb.andWhere('r.field = :field', { field: filtro.field });
         const texto = (filtro.q ?? '').trim();

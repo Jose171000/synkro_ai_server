@@ -1110,7 +1110,7 @@ export class SyncController {
     @RequirePermission('canales.ver')
     @ApiOperation({ summary: 'Historial de solicitudes ya resueltas, con páginas, filtro por estado o campo y búsqueda por SKU o nombre' })
     @ApiQuery({ name: 'status', required: false, enum: ['approved', 'rejected', 'sent', 'error', 'skipped'] })
-    @ApiQuery({ name: 'field', required: false, enum: ['price', 'stock', 'promo'] })
+    @ApiQuery({ name: 'field', required: false, enum: ['price', 'stock', 'promo', 'publish'] })
     changeRequestsHistory(
         @Req() req,
         @Query('page') page?: string,
@@ -1167,9 +1167,9 @@ export class SyncController {
     @ApiBearerAuth()
     @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
     @RequirePermission('cambios.aprobar')
-    @ApiOperation({ summary: 'Aprueba un cambio: lo aplica al producto y lo envía al canal (asíncrono)' })
+    @ApiOperation({ summary: 'Aprueba un cambio: lo aplica al producto y lo envía al canal (asíncrono). Una solicitud de publicar lo publica.' })
     approveChangeRequest(@Param('id') id: string, @Req() req) {
-        return this.changeRequests.approve(id, scopeOf(req));
+        return this.changeRequests.approve(id, scopeOf(req), (scope, productId, connectionId) => this.publicacionMasiva.publicar(scope, [productId], [connectionId]));
     }
 
     @Post('change-requests/:id/reject')

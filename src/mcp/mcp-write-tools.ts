@@ -247,6 +247,31 @@ const herramientaDePausa = (accion: AccionDePausa): HerramientaDeEscritura => ({
     },
 });
 
+/**
+ * Pedir que se publiquen productos en UNA cuenta. No publica: deja una solicitud en Revisión que una persona aprueba en la app.
+ * Solo se pide lo que la vista previa dice «listo»; lo demás se cuenta con su motivo.
+ */
+async function pedirPublicacion(servicios: ServiciosMcp, a: AccesoMcp, args: { ids: string[]; canal: string; cuenta?: string }) {
+    const v = await servicios.publicacion.vista(scope(a), args.ids);
+    const nombre = (c: { cuenta: string }) => (c.cuenta ?? '').trim().toLowerCase();
+    const candidatas = v.cuentas.filter((c) => c.marketplace === args.canal && (!args.cuenta || nombre(c) === args.cuenta.trim().toLowerCase()));
+    if (!candidatas.length) throw new BadRequestException(args.cuenta ? `No hay una cuenta de ${args.canal} llamada «${args.cuenta}».` : `La tienda no tiene una cuenta de ${args.canal} conectada.`);
+    if (candidatas.length > 1) throw new BadRequestException(`Hay varias cuentas de ${args.canal}: indica cuál en «cuenta» (${candidatas.map((c) => c.cuenta || 'sin nombre').join(', ')}).`);
+    const cuenta = candidatas[0];
+    if (!cuenta.soportada) throw new BadRequestException(`${cuenta.canal}: ${cuenta.motivoNoDisponible}`);
+
+    const resultados: any[] = [];
+    for (const fila of v.productos) {
+        const r = fila.cuentas[cuenta.id];
+        const base = { id: fila.productId, nombre: fila.etiqueta, variantes: fila.variantes };
+        if (!r || r.estado === 'nada') { resultados.push({ ...base, resultado: 'no se hizo', detalle: r?.enProceso ? 'Ya se está publicando en esa cuenta.' : 'Ya está publicado en esa cuenta.' }); continue; }
+        if (r.estado === 'incompleto') { resultados.push({ ...base, resultado: 'no se hizo', detalle: 'Le falta algo para publicarse.', falta: r.incompletas.slice(0, 5).map((i) => `${i.sku}: ${i.motivos.join(', ')}`) }); continue; }
+        await servicios.changes.createPublishRequest(scope(a), fila.productId, { marketplace: cuenta.marketplace, connectionId: cuenta.id });
+        resultados.push({ ...base, resultado: 'pedida', detalle: 'Todavía NO se publicó: una persona debe aprobarla en Marketplaces → Revisión.' });
+    }
+    return { canal: cuenta.canal, cuenta: cuenta.cuenta, resultados };
+}
+
 /** Consultar sin cambiar nada qué falta para publicar. Exige el mismo permiso que la app. */
 export const HERRAMIENTAS_DE_CANALES: HerramientaMcp[] = [
     {
@@ -341,6 +366,22 @@ export const HERRAMIENTAS_DE_ESCRITURA: HerramientaDeEscritura[] = [
     },
     herramientaDePausa('pause'),
     herramientaDePausa('resume'),
+    {
+        name: 'pedir_publicacion',
+        title: 'Pedir publicar productos',
+        description: 'NO publica nada: deja una solicitud en Marketplaces → Revisión para que una PERSONA la apruebe en la app (hasta 20 productos, en UNA cuenta de canal). Solo se piden los que vista_previa_de_publicacion marca como listos. Antes de llamar, di a la persona qué productos y en qué canal y cuenta, y espera su confirmación; después recuérdale que debe aprobarlo en la app.',
+        permiso: 'canales.publicar',
+        escribe: true,
+        input: {
+            ids: z.array(z.string().uuid()).min(1).max(MAX_PRODUCTOS_A_PAUSAR).describe('Los ids de los productos (o de una de sus variantes: se publica el grupo entero).'),
+            canal: z.enum(['mercadolibre', 'falabella', 'ripley', 'woocommerce']),
+            cuenta: z.string().trim().min(1).max(80).optional().describe('El nombre de la cuenta, si la tienda tiene varias de ese canal.'),
+        },
+        resumen: (x) => ({ productos: x.ids.length, ids: x.ids, canal: x.canal, cuenta: x.cuenta }),
+        async ejecutar(servicios, a, args) {
+            return pedirPublicacion(servicios, a, args as any);
+        },
+    },
     {
         name: 'crear_enlace_para_fotos',
         title: 'Enlace para subir fotos',

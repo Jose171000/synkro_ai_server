@@ -4,8 +4,11 @@ import { User } from '../../users/entities/user.entity';
 import { Store } from '../../stores/entities/store.entity';
 import { MarketplaceConnection } from './marketplace-connection.entity';
 
-/** «promo»: un descuento por canal (el valor viaja como «precio|desde|hasta», o «quitar»). Ver ripley-oferta.ts. */
-export type ChangeRequestField = 'price' | 'stock' | 'promo';
+/**
+ * «promo»: un descuento por canal (el valor viaja como «precio|desde|hasta», o «quitar»). Ver ripley-oferta.ts.
+ * «publish»: publicar el producto en esa cuenta (la pide un asistente por el MCP; aprobarla la publica). El valor es «publicar».
+ */
+export type ChangeRequestField = 'price' | 'stock' | 'promo' | 'publish';
 /** «skipped»: se aprobó pero el canal no lo recibió a propósito (p. ej. el envío a Ripley está apagado). */
 export type ChangeRequestStatus = 'pending' | 'approved' | 'rejected' | 'sent' | 'error' | 'skipped';
 
