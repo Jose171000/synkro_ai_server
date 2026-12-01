@@ -432,3 +432,16 @@ Solicitudes va antes que Google porque entrega valor sin depender de permisos ex
 6. ¿Qué límites llevan las tareas de la IA (descuento máximo, productos por vez) y está bien que el Dueño apruebe las suyas (sección 2.2), o solo la
    agencia?
 7. En solo sincronización: ¿quién atiende esas reuniones (qué calendario), cuánto duran y hay un límite al mes?
+
+## 7g. Mockup, paso 1: pestañas y portafolio (hecho)
+
+- `GET /estrategia/portafolio/resumen`: cuentas con sus tiendas (RUC, avance, responsables, proyectos activos, riesgo, próxima
+  reunión, solicitudes abiertas), ocho cifras y carga por responsable. El superadmin ve todas las tiendas; un responsable, las suyas.
+- Avance de una tienda: el del objetivo y, sin objetivo, el de sus pendientes. En riesgo: algo vencido o un proyecto atrasado.
+- La app: portafolio con filtros, búsqueda y «Pasar a gestión / Quitar de gestión»; cada tienda con pestañas Objetivos, Proyectos,
+  Reuniones y Solicitudes. Solo sincronización sigue en una página para el cliente.
+- La ruta anterior `GET /estrategia/portafolio` queda solo para la app sin actualizar.
+
+Pendiente frente al mockup, en orden: portada del cliente y páginas de proyecto y de reunión; resultados automáticos, objetivos por
+responsable y aprobador; campos por tipo, adjuntos y opciones de reserva; chat y tareas de la IA; vista Basecamp. Por decidir: el
+mockup deja que el cliente asigne tareas, y lo acordado es que solo la agencia las gestiona.

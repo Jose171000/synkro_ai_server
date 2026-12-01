@@ -15,10 +15,13 @@ import { PlanService } from './plan.service';
 import { StrategyRequest } from './entities/strategy-request.entity';
 import { BandejaDeSolicitudesController, SolicitudesController } from './solicitudes.controller';
 import { SolicitudesService } from './solicitudes.service';
+import { ClientProfile } from '../admin/entities/client-profile.entity';
+import { Meeting } from '../reuniones/entities/meeting.entity';
+import { PortafolioService } from './portafolio.service';
 
 @Module({
-    imports: [StoresModule, TypeOrmModule.forFeature([StrategyRequest, StrategyTask, StrategyObjective, StrategyProject, Store, StoreAssignment, StoreMember, User])],
+    imports: [StoresModule, TypeOrmModule.forFeature([StrategyRequest, StrategyTask, StrategyObjective, StrategyProject, Store, StoreAssignment, StoreMember, User, ClientProfile, Meeting])],
     controllers: [EstrategiaController, PortafolioController, PlanController, SolicitudesController, BandejaDeSolicitudesController],
-    providers: [EstrategiaService, PlanService, SolicitudesService],
+    providers: [EstrategiaService, PlanService, SolicitudesService, PortafolioService],
 })
 export class EstrategiaModule { }

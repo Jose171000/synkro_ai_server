@@ -5,6 +5,7 @@ import { RequireSection, SectionAccessGuard } from '../common/guards/section-acc
 import { RequirePermission, StoreAccessGuard } from '../stores/store-access.guard';
 import { ActualizarTareaDto, CrearTareaDto, RevisarTareaDto } from './dto/tarea.dto';
 import { EstrategiaService } from './estrategia.service';
+import { PortafolioService } from './portafolio.service';
 
 /** Pendientes de la tienda activa. Escribir exige además ser de la agencia (se comprueba en el servicio). */
 @ApiTags('estrategia')
@@ -58,7 +59,13 @@ export class EstrategiaController {
 @RequireSection('estrategia')
 @Controller('estrategia/portafolio')
 export class PortafolioController {
-    constructor(private readonly estrategia: EstrategiaService) { }
+    constructor(private readonly estrategia: EstrategiaService, private readonly cartera: PortafolioService) { }
+
+    @Get('resumen')
+    @ApiOperation({ summary: 'Cuentas con sus tiendas, cifras y carga por responsable (el superadmin ve también las de solo sincronización)' })
+    resumen(@Req() req) {
+        return this.cartera.resumen(req.user.id);
+    }
 
     @Get()
     @ApiOperation({ summary: 'Tiendas gestionadas de quien pregunta (todas para el superadmin), con su avance; vacío para un cliente' })
