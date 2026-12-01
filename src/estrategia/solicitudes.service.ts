@@ -1,4 +1,4 @@
-import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, MoreThan, Repository } from 'typeorm';
 import { MailService } from '../mail/mail.service';
@@ -6,13 +6,17 @@ import { Store } from '../stores/entities/store.entity';
 import { StoreAssignment } from '../stores/entities/store-assignment.entity';
 import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
-import { CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
+import { CAMPOS_POR_TIPO, CANALES_DE_SOLICITUD, camposQueFaltan, describirDatos, fotosValidas, limpiarDatos, tieneEsquema, tituloDe } from './campos-de-solicitud';
+import { ChatDeSolicitudDto, CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
+import { SolicitudIa } from './solicitud-ia';
 import { StrategyRequest, TIPOS_GESTIONADA, TIPOS_SOLO_SYNC } from './entities/strategy-request.entity';
 import { StrategyTask } from './entities/strategy-task.entity';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 /** Tope por tienda y día: cada solicitud manda correos al equipo. */
 export const MAXIMO_POR_DIA = 20;
+/** Tope de turnos de chat con la IA por persona y hora. */
+export const MAXIMO_DE_TURNOS_POR_HORA = 40;
 const URGENCIA = { normal: 'Normal', semana: 'Esta semana', urgente: 'Urgente' } as const;
 
 const nombreDe = (u?: { name?: string; lastName?: string } | null) => (u ? `${u.name ?? ''} ${u.lastName ?? ''}`.trim() : null);
@@ -36,7 +40,12 @@ export class SolicitudesService {
         @InjectRepository(StoreAssignment) private readonly asignaciones: Repository<StoreAssignment>,
         @InjectRepository(User) private readonly users: Repository<User>,
         private readonly mail: MailService,
+        // Sin la IA no hay chat, pero el formulario sigue funcionando (y las pruebas arman el servicio sin ella).
+        @Optional() private readonly ia?: SolicitudIa,
     ) { }
+
+    /** Los turnos de chat de cada persona en la última hora: cada uno es una llamada a la IA. */
+    private readonly turnos = new Map<string, number[]>();
 
     private async tienda(storeId: string): Promise<Store> {
         const store = await this.stores.findOne({ where: { id: storeId } });
@@ -51,6 +60,7 @@ export class SolicitudesService {
             typeLabel: etiquetaDe(s.type),
             title: s.title,
             description: s.description,
+            data: s.data ?? null,
             urgency: s.urgency,
             status: s.status,
             response: s.response,
@@ -63,7 +73,14 @@ export class SolicitudesService {
     async listar(storeId: string) {
         const store = await this.tienda(storeId);
         const filas = await this.solicitudes.find({ where: { store: { id: storeId } }, relations: { createdBy: true }, order: { createdAt: 'DESC' }, take: 100 });
-        return { managed: store.managed, tipos: store.managed ? TIPOS_GESTIONADA : TIPOS_SOLO_SYNC, solicitudes: filas.map((s) => this.vista(s)) };
+        return {
+            managed: store.managed,
+            tipos: store.managed ? TIPOS_GESTIONADA : TIPOS_SOLO_SYNC,
+            // Los campos de cada tipo: el formulario los dibuja y el chat los llena.
+            esquemas: store.managed ? Object.fromEntries(Object.keys(TIPOS_GESTIONADA).map((t) => [t, CAMPOS_POR_TIPO[t]])) : {},
+            canales: CANALES_DE_SOLICITUD,
+            solicitudes: filas.map((s) => this.vista(s)),
+        };
     }
 
     /** Superadmins, responsables de la tienda y el buzón del equipo; sin repetidos y sin quien la envía. */
@@ -82,8 +99,16 @@ export class SolicitudesService {
         const store = await this.tienda(storeId);
         const tipos: Record<string, string> = store.managed ? TIPOS_GESTIONADA : TIPOS_SOLO_SYNC;
         if (!tipos[dto.type]) throw new BadRequestException('Ese tipo de solicitud no está disponible para esta tienda.');
-        const title = dto.title.trim();
-        const description = dto.description.trim();
+        // Con los campos del tipo (formulario o chat) el título y el detalle se arman solos; sin ellos, se piden como siempre.
+        let datos: Record<string, unknown> | null = null;
+        let title = (dto.title ?? '').trim();
+        let description = (dto.description ?? '').trim();
+        if (store.managed && tieneEsquema(dto.type) && dto.data) {
+            datos = limpiarDatos(dto.type, dto.data);
+            if (!Object.keys(datos).length) throw new BadRequestException('Cuéntanos qué necesitas.');
+            title = title || tituloDe(dto.type, datos, tipos[dto.type]);
+            description = [description, describirDatos(dto.type, datos)].filter(Boolean).join('\n\n');
+        }
         if (title.length < 3 || description.length < 3) throw new BadRequestException('Cuéntanos qué necesitas.');
 
         const desde = new Date(Date.now() - 24 * 3600 * 1000);
@@ -115,6 +140,7 @@ export class SolicitudesService {
             description,
             urgency: dto.urgency ?? 'normal',
             status: 'recibida',
+            data: datos,
             task,
         }));
 
@@ -130,6 +156,38 @@ export class SolicitudesService {
             from: `${nombreDe(quien) ?? ''} (${quien?.email ?? ''})`.trim(),
         }, quien?.email);
         return this.vista((await this.solicitudes.findOne({ where: { id: guardada.id }, relations: { createdBy: true } }))!);
+    }
+
+    /**
+     * Un turno del chat: la IA lee lo que la persona cuenta, detecta el tipo y llena los campos. No guarda nada: la persona envía la
+     * solicitud cuando quiere (incluso incompleta, y el equipo le pide lo que falte).
+     */
+    async chat(userId: string, storeId: string, dto: ChatDeSolicitudDto) {
+        const store = await this.tienda(storeId);
+        if (!store.managed) throw new BadRequestException('El chat es para tiendas en gestión.');
+        if (!this.ia) throw new BadRequestException('El chat no está disponible en este momento.');
+        const mensajes = dto.mensajes.map((m) => ({ rol: m.rol, texto: m.texto.trim() })).filter((m) => m.texto);
+        if (!mensajes.length || mensajes[mensajes.length - 1].rol !== 'usuario') throw new BadRequestException('Escribe lo que necesitas.');
+
+        const hace = Date.now() - 3600 * 1000;
+        const recientes = (this.turnos.get(userId) ?? []).filter((t) => t > hace);
+        if (recientes.length >= MAXIMO_DE_TURNOS_POR_HORA) throw new BadRequestException('Hiciste muchas preguntas seguidas. Envía la solicitud tal como está o vuelve a intentarlo en un rato.');
+        this.turnos.set(userId, [...recientes, Date.now()]);
+
+        const tipoAntes = dto.tipo && tieneEsquema(dto.tipo) && dto.tipo in TIPOS_GESTIONADA ? dto.tipo : null;
+        // Las fotos pueden llegar antes de que se sepa el tipo: se guardan y se usan en cuanto el tipo las pida.
+        const fotosSubidas = fotosValidas(dto.datos?.fotos);
+        const antes = { tipo: tipoAntes, datos: { ...(tipoAntes ? limpiarDatos(tipoAntes, dto.datos) : {}), ...(fotosSubidas ? { fotos: fotosSubidas } : {}) } };
+        const fotos = ((antes.datos.fotos as string[] | undefined) ?? []).length;
+        let r;
+        try {
+            r = await this.ia.conversar(mensajes, antes, { userId, fotos, faltan: tipoAntes ? camposQueFaltan(tipoAntes, antes.datos).map((c) => c.etiqueta) : [] });
+        } catch (e: any) {
+            this.logger.error(`El chat de solicitudes falló: ${e?.message}`);
+            throw new BadRequestException('No pude entenderte esta vez. Intenta de nuevo o usa el formulario.');
+        }
+        const faltan = r.tipo ? camposQueFaltan(r.tipo, r.datos).map((c) => c.clave) : [];
+        return { respuesta: r.respuesta, tipo: r.tipo, tipoEtiqueta: r.tipo ? (TIPOS_GESTIONADA as Record<string, string>)[r.tipo] : null, datos: r.datos, faltan, listo: !!r.tipo && faltan.length === 0 };
     }
 
     private async avisarAlEquipo(storeId: string, datos: Parameters<MailService['sendStrategyRequest']>[1], sinCorreo?: string) {

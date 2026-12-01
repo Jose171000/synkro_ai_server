@@ -1,5 +1,6 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsIn, IsOptional, IsString, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsIn, IsObject, IsOptional, IsString, MaxLength, MinLength, ValidateNested } from 'class-validator';
 import { ESTADOS_DE_SOLICITUD, TIPOS_GESTIONADA, TIPOS_SOLO_SYNC, URGENCIAS } from '../entities/strategy-request.entity';
 import type { EstadoDeSolicitud, Urgencia } from '../entities/strategy-request.entity';
 
@@ -10,22 +11,60 @@ export class CrearSolicitudDto {
     @IsIn(TIPOS)
     type: string;
 
-    @ApiProperty({ example: 'Agregar 20 productos nuevos' })
+    @ApiPropertyOptional({ example: 'Agregar 20 productos nuevos', description: 'Obligatorio si no se mandan `data`' })
+    @IsOptional()
     @IsString()
     @MinLength(3)
     @MaxLength(160)
-    title: string;
+    title?: string;
 
-    @ApiProperty()
+    @ApiPropertyOptional({ description: 'Obligatorio si no se mandan `data`' })
+    @IsOptional()
     @IsString()
     @MinLength(3)
     @MaxLength(4000)
-    description: string;
+    description?: string;
+
+    @ApiPropertyOptional({ description: 'Los campos del tipo (tienda gestionada): se comprueban contra su esquema' })
+    @IsOptional()
+    @IsObject()
+    data?: Record<string, unknown>;
 
     @ApiPropertyOptional({ enum: URGENCIAS })
     @IsOptional()
     @IsIn(URGENCIAS as unknown as string[])
     urgency?: Urgencia;
+}
+
+export class MensajeDeChatDto {
+    @ApiProperty({ enum: ['usuario', 'asistente'] })
+    @IsIn(['usuario', 'asistente'])
+    rol: 'usuario' | 'asistente';
+
+    @ApiProperty()
+    @IsString()
+    @MaxLength(2000)
+    texto: string;
+}
+
+export class ChatDeSolicitudDto {
+    @ApiProperty({ type: [MensajeDeChatDto], description: 'La conversación hasta ahora; el último es de la persona' })
+    @IsArray()
+    @ArrayMaxSize(24)
+    @ValidateNested({ each: true })
+    @Type(() => MensajeDeChatDto)
+    mensajes: MensajeDeChatDto[];
+
+    @ApiPropertyOptional({ description: 'El tipo detectado hasta ahora' })
+    @IsOptional()
+    @IsString()
+    @MaxLength(30)
+    tipo?: string;
+
+    @ApiPropertyOptional({ description: 'Lo que ya se sabe de la solicitud (incluidas las fotos subidas)' })
+    @IsOptional()
+    @IsObject()
+    datos?: Record<string, unknown>;
 }
 
 export class ResponderSolicitudDto {

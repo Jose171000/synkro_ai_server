@@ -6,7 +6,7 @@ import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RequireSection, SectionAccessGuard } from '../common/guards/section-access.guard';
 import { RequirePermission, StoreAccessGuard } from '../stores/store-access.guard';
 import { UserRole } from '../users/user-role';
-import { CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
+import { ChatDeSolicitudDto, CrearSolicitudDto, ResponderSolicitudDto } from './dto/solicitud.dto';
 import { SolicitudesService } from './solicitudes.service';
 
 /** Solicitudes de la tienda activa, gestionada o de solo sincronización. */
@@ -23,6 +23,13 @@ export class SolicitudesController {
     @ApiOperation({ summary: 'Solicitudes de la tienda y los tipos que puede pedir' })
     listar(@Req() req) {
         return this.solicitudes.listar(req.store.storeId);
+    }
+
+    @Post('chat')
+    @RequirePermission('solicitudes.crear')
+    @ApiOperation({ summary: 'Un turno del chat con IA: detecta el tipo y llena los campos de la solicitud; no la envía' })
+    chat(@Body() dto: ChatDeSolicitudDto, @Req() req) {
+        return this.solicitudes.chat(req.user.id, req.store.storeId, dto);
     }
 
     @Post()

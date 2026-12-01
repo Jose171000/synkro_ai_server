@@ -485,3 +485,15 @@ traduce a metas con fuente, canal y periodo, y nada se conecta sin autorización
 - **Tareas del cliente:** con `solicitudes.crear` el cliente crea tareas para alguien de su equipo o para Synkro (al responsable
   principal, con correo al equipo). Edita y borra solo lo que creó, y mueve lo que le toca a su lado; lo que está en revisión se
   aprueba o se devuelve. Notas internas, visibilidad, proyecto y quién ejecuta siguen siendo de la agencia.
+
+## 7k. Solicitudes: campos por tipo, chat con IA y fotos (servidor hecho)
+
+- Cada tipo de una tienda gestionada tiene sus campos (`src/estrategia/campos-de-solicitud.ts`): crear productos (nombre, material,
+  tallas, precio, SKU, canales, fotos —mínimo 3—, notas), contenido, precios y promociones, prender o apagar y otra. El formulario y
+  el chat llenan lo mismo; `GET /estrategia/solicitudes` entrega los esquemas.
+- `POST /estrategia/solicitudes` acepta `data` con esos campos (se comprueban uno a uno): el título y el detalle se arman solos y
+  la solicitud puede salir incompleta; el detalle dice qué falta y el equipo se lo pide. Los datos quedan en `strategy_requests.data`.
+- `POST /estrategia/solicitudes/chat` (DeepSeek): un turno de conversación; detecta el tipo y llena los campos, sin guardar nada. La
+  persona envía la solicitud cuando quiere. Las fotos las sube la persona (JPG, con la subida de imágenes existente); la IA no las toca.
+  Tope de 40 turnos por persona y hora.
+- Los documentos (PDF, Excel) todavía se comparten como enlace: la subida de archivos solo acepta imágenes JPG.

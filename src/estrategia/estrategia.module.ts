@@ -20,11 +20,12 @@ import { Meeting } from '../reuniones/entities/meeting.entity';
 import { PortafolioService } from './portafolio.service';
 import { MarketplaceOrder } from '../sync/entities/marketplace-order.entity';
 import { ObjetivoIa } from './objetivo-ia';
+import { SolicitudIa } from './solicitud-ia';
 import { ResultadosEnVivo } from './resultados-en-vivo';
 
 @Module({
     imports: [StoresModule, TypeOrmModule.forFeature([StrategyRequest, StrategyTask, StrategyObjective, StrategyProject, Store, StoreAssignment, StoreMember, User, ClientProfile, Meeting, MarketplaceOrder])],
     controllers: [EstrategiaController, PortafolioController, PlanController, SolicitudesController, BandejaDeSolicitudesController],
-    providers: [EstrategiaService, PlanService, SolicitudesService, PortafolioService, ResultadosEnVivo, ObjetivoIa],
+    providers: [EstrategiaService, PlanService, SolicitudesService, PortafolioService, ResultadosEnVivo, ObjetivoIa, SolicitudIa],
 })
 export class EstrategiaModule { }

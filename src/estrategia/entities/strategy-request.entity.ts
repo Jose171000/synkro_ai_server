@@ -52,6 +52,10 @@ export class StrategyRequest {
     @Column({ type: 'varchar', length: 15, default: 'recibida' })
     status: EstadoDeSolicitud;
 
+    /** Los datos por tipo (producto, precio, canales, fotos…) de una tienda gestionada; los mismos del formulario y del chat. */
+    @Column({ type: 'jsonb', nullable: true })
+    data: Record<string, unknown> | null;
+
     /** Lo que contesta el equipo al cerrar. */
     @Column({ type: 'text', nullable: true })
     response: string | null;
