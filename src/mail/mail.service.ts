@@ -133,14 +133,16 @@ export class MailService {
         jobType: string,
         totalProcessed: number,
         totalFailed = 0,
+        storeName = '',
     ): Promise<void> {
         await this.deliver({
             to,
-            subject: `Procesamiento completo — ${jobType}`,
+            subject: `Procesamiento completo — ${jobType}${storeName ? ` — ${storeName}` : ''}`,
             template: 'job-completed',
             context: {
                 name,
                 jobType,
+                storeName,
                 totalProcessed,
                 totalFailed,
                 hasFailed: totalFailed > 0,

@@ -157,6 +157,16 @@ export class BulkUploadController {
         throw new Error('no se pudieron generar SKU libres para sus variantes: escríbelos en la columna sku');
     }
 
+    /** Nombre de la tienda para la plantilla y el correo final; vacío si no se puede saber (nunca frena una carga). */
+    private async nombreDeTienda(userId: string, storeId?: string | null): Promise<string> {
+        if (!storeId) return '';
+        try {
+            return (await this.stores.listMine(userId)).stores.find((t: any) => t.id === storeId)?.name ?? '';
+        } catch {
+            return '';
+        }
+    }
+
     // ─────────────────────────────────────────────────────────────
     // GET /bulk-upload/products/template — plantilla de Excel
     // ─────────────────────────────────────────────────────────────
@@ -166,7 +176,7 @@ export class BulkUploadController {
     @ApiOperation({ summary: 'Descarga la plantilla de Excel de la tienda activa: la lista de canales solo muestra los conectados' })
     async downloadTemplate(@Req() req, @Res() res: Response) {
         const storeId: string = req.store.storeId;
-        const tienda = (await this.stores.listMine(req.user.id)).stores.find((t: any) => t.id === storeId)?.name ?? '';
+        const tienda = await this.nombreDeTienda(req.user.id, storeId);
         const canales = [...new Set((await this.syncService.getConnections(storeId))
             .filter((c: any) => c.status === 'active' && canalesPublicables().includes(c.marketplace))
             .map((c: any) => c.marketplace as string))];
@@ -384,7 +394,7 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
             // 3) A la cola. El total del lote (en productos: cada variante cuenta) se calcula antes: todos los trabajos conocen el mismo valor.
             const batchId = randomUUID();
             const batchTotal = listas.length + gruposListos.reduce((n, x) => n + x.grupo.filas.length, 0);
-            if (batchTotal) await this.batchNotification.iniciar(batchId, batchTotal, req.user.id);
+            if (batchTotal) await this.batchNotification.iniciar(batchId, batchTotal, req.user.id, await this.nombreDeTienda(req.user.id, storeId));
             // Cuentas elegidas por canal (si la tienda tiene varias): { mercadolibre: [idCuenta] }. Sin elección, todas las activas.
             const cuentas = leerCuentasElegidas(req.body?.cuentas);
             const comun = { cuentas, storeId, userId: req.user.id, userEmail: req.user.email, batchId, batchTotal };
@@ -503,7 +513,7 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
             // Un producto con variantes se reintenta entero: su primer renglón guarda el trabajo del grupo y los demás solo lo señalan.
             const completos = lote.fallidos.filter(({ payload }) => !payload?.grupoDe);
             const total = completos.reduce((n, { payload }) => n + productosDelTrabajo(payload), 0);
-            await this.batchNotification.iniciar(nuevoLote, total, req.user.id);
+            await this.batchNotification.iniciar(nuevoLote, total, req.user.id, await this.nombreDeTienda(req.user.id, lote.storeId));
             const trabajos: any[] = completos.map(({ payload }) => ({ ...payload, batchId: nuevoLote, batchTotal: total, reintento: true }));
             await this.bulkBatch.crear(nuevoLote, req.user.id, lote.storeId ?? undefined, trabajos.flatMap(renglonesDelTrabajo), [], lote.archivo ? `Reintento de ${lote.archivo.replace(/^Reintento de /, '')}` : 'Reintento');
             for (const trabajo of trabajos) {

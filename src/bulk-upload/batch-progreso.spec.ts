@@ -92,6 +92,13 @@ describe('avance de una carga masiva', () => {
         expect(correo.sendJobCompleted).not.toHaveBeenCalled();
     });
 
+    it('el correo final lleva el nombre de la tienda', async () => {
+        const { servicio, correo } = construir();
+        await servicio.iniciar('lote-1', 3, 'u1', 'Chumpi Bags');
+        for (let i = 0; i < 3; i++) await servicio.trackAndNotify(meta, true);
+        expect(correo.sendJobCompleted).toHaveBeenCalledWith('a@b.com', 'a@b.com', 'Creación masiva de productos', 3, 0, 'Chumpi Bags');
+    });
+
     it('solo lo ve quien subió la carga; una carga desconocida devuelve null', async () => {
         const { servicio } = construir();
         await servicio.iniciar('lote-1', 3, 'u1');

@@ -21,13 +21,14 @@ export class BatchNotificationService {
         private readonly mailService: MailService,
     ) {}
 
-    /** Anota un lote nuevo: quién lo subió y cuántos productos lleva, para poder mostrar su avance. */
-    async iniciar(batchId: string, total: number, userId: string): Promise<void> {
+    /** Anota un lote nuevo: quién lo subió, para qué tienda y cuántos productos lleva (para el avance y el correo final). */
+    async iniciar(batchId: string, total: number, userId: string, tienda = ''): Promise<void> {
         const key = `batch:${batchId}`;
         await this.redis.hsetnx(key, 'total', String(total));
         await this.redis.hsetnx(key, 'processed', '0');
         await this.redis.hsetnx(key, 'failed', '0');
         await this.redis.hsetnx(key, 'owner', userId);
+        if (tienda) await this.redis.hsetnx(key, 'store', tienda);
         await this.redis.expire(key, this.TTL_SECONDS);
     }
 
@@ -64,7 +65,7 @@ export class BatchNotificationService {
             .hsetnx(key, 'failed', '0')
             // Un producto con variantes suma todas sus variantes de una vez.
             .hincrby(key, success ? 'processed' : 'failed', Math.max(1, Math.trunc(cantidad)))
-            .hmget(key, 'total', 'processed', 'failed')
+            .hmget(key, 'total', 'processed', 'failed', 'store')
             .expire(key, this.TTL_SECONDS)
             .exec();
 
@@ -72,7 +73,7 @@ export class BatchNotificationService {
         if (!lectura || lectura[0] || !Array.isArray(lectura[1])) {
             throw new Error(`No se pudo actualizar el avance del lote ${meta.batchId}: ${lectura?.[0]?.message ?? 'sin respuesta de Redis'}`);
         }
-        const [total, processed, failed] = lectura[1] as (string | null)[];
+        const [total, processed, failed, tienda] = lectura[1] as (string | null)[];
 
         const totalN     = Number(total     ?? 0);
         const processedN = Number(processed ?? 0);
@@ -94,6 +95,7 @@ export class BatchNotificationService {
                     meta.jobType,
                     processedN,
                     failedN,        // ← now shown in email when > 0
+                    tienda ?? '',
                 );
                 this.logger.log(`[Batch ${meta.batchId}] Notification sent to ${meta.userEmail}`);
             } catch (err) {

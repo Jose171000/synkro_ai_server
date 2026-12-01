@@ -35,7 +35,7 @@ describe('reintentar una carga masiva', () => {
         expect(r.reintentados).toBe(2);
         expect(r.batchId).toBeDefined();
         expect(r.batchId).not.toBe('b1');
-        expect(lote.iniciar).toHaveBeenCalledWith(r.batchId, 2, 'u1');
+        expect(lote.iniciar).toHaveBeenCalledWith(r.batchId, 2, 'u1', '');
         const [nombre, datos] = cola.add.mock.calls[0];
         expect(nombre).toBe('process-product');
         expect(datos).toMatchObject({ sku: 'A', price: 10, batchId: r.batchId, batchTotal: 2, reintento: true });
