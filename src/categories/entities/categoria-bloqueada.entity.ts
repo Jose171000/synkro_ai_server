@@ -27,6 +27,10 @@ export class CategoriaBloqueada {
     @Column({ type: 'uuid', nullable: true })
     createdBy: string | null;
 
+    /** Falabella la rechazó pero la tienda ya publica en ella: no bloquea nada hasta que el superadmin decida. */
+    @Column({ type: 'boolean', default: false })
+    pendiente: boolean;
+
     @CreateDateColumn({ type: 'timestamptz' })
     createdAt: Date;
 }

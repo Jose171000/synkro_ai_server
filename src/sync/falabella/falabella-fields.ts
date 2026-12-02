@@ -197,6 +197,9 @@ export function esCategoriaNoHabilitada(mensaje: string | null | undefined): boo
 /** Lo que ve la persona en ese caso: nada de la restricción, solo qué hacer. */
 export const AVISO_CATEGORIA_A_CAMBIAR = 'La categoría de este producto necesita cambiarse: pulsa «Publicar» de nuevo y se elegirá otra.';
 
+/** Rechazo de una categoría en la que la tienda ya publica: la decide el equipo antes de cambiarla. */
+export const AVISO_CATEGORIA_EN_REVISION = 'La categoría de este producto está en revisión por el equipo de Synkro.';
+
 export function esCategoriaEquivocada(mensaje: string | null | undefined): boolean {
     const m = String(mensaje ?? '');
     if (!/categor/i.test(m)) return false;

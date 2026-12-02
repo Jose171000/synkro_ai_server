@@ -4,9 +4,11 @@ import { CategoriaBloqueada } from './entities/categoria-bloqueada.entity';
 import { MarketplaceCategory } from './entities/marketplace-category.entity';
 import { Product } from '../products/entities/product.entity';
 import { CategoriasBloqueadasService } from './categorias-bloqueadas.service';
+import { User } from '../users/entities/user.entity';
+import { NotificationsModule } from '../notifications/notifications.module';
 
 @Module({
-    imports: [TypeOrmModule.forFeature([CategoriaBloqueada, MarketplaceCategory, Product])],
+    imports: [NotificationsModule, TypeOrmModule.forFeature([CategoriaBloqueada, MarketplaceCategory, Product, User])],
     providers: [CategoriasBloqueadasService],
     exports: [CategoriasBloqueadasService],
 })
