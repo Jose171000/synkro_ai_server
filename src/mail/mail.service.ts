@@ -151,6 +151,16 @@ export class MailService {
         });
     }
 
+    /** Avisa del cambio de correo de una cuenta: al correo anterior (para que lo sepa) y al nuevo (con el enlace para entrar). */
+    async sendEmailChanged(to: string, data: { name: string; oldEmail: string; newEmail: string; esElNuevo: boolean }): Promise<void> {
+        await this.deliver({
+            to,
+            subject: 'El correo de tu cuenta cambió — Synkro AI',
+            template: 'email-changed',
+            context: { ...data, loginUrl: `${this.frontendUrl}/login` },
+        });
+    }
+
     /** Aviso de una venta nueva al dueño y al equipo de la tienda. */
     async sendSaleAlert(
         to: string,

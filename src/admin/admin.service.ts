@@ -22,6 +22,7 @@ import { CreatePaymentDto } from './dto/create-payment.dto';
 import { Store } from '../stores/entities/store.entity';
 import { StoresService } from '../stores/stores.service';
 import { eliminarTienda } from '../stores/store-removal';
+import { MailService } from '../mail/mail.service';
 
 @Injectable()
 export class AdminService implements OnModuleInit {
@@ -35,6 +36,7 @@ export class AdminService implements OnModuleInit {
         private readonly dataSource: DataSource,
         private readonly storesService: StoresService,
         @Optional() private readonly limpiezaDeFotos?: LimpiezaDeFotos,
+        @Optional() private readonly mail?: MailService,
     ) { }
 
     /**
@@ -205,6 +207,55 @@ export class AdminService implements OnModuleInit {
         await this.userRepository.save(user);
         await this.dataSource.getRepository(RefreshToken).delete({ user: { id: userId } });
         return { message: `Rol de ${user.email} cambiado a ${role}. Sus sesiones se cerraron.`, role: nuevo };
+    }
+
+    /**
+     * Cambia el correo con el que una cuenta inicia sesión. Es una llave de acceso, así que lleva frenos: no sobre sí mismo, no a un correo
+     * que ya usa otra cuenta, y ni desde ni hacia un correo de ADMIN_EMAILS (el servidor ascendería esa cuenta a superadmin al arrancar).
+     * Se cierran sus sesiones y se avisa al correo anterior y al nuevo.
+     */
+    async cambiarCorreo(userId: string, correoNuevo: string, requesterId: string) {
+        const nuevo = String(correoNuevo ?? '').trim().toLowerCase();
+        const user = await this.userRepository.findOne({ where: { id: userId } });
+        if (!user) throw new NotFoundException('Cliente no encontrado');
+        if (userId === requesterId) throw new BadRequestException('No puedes cambiar tu propio correo desde aquí.');
+
+        const anterior = user.email;
+        if (anterior.toLowerCase() === nuevo) throw new BadRequestException('Ese ya es el correo de la cuenta.');
+
+        const declarados = (process.env.ADMIN_EMAILS || '').split(',').map(e => e.trim().toLowerCase()).filter(Boolean);
+        if (declarados.includes(anterior.toLowerCase())) {
+            throw new BadRequestException('El correo actual está en ADMIN_EMAILS (Railway): cámbialo allí primero o el servidor lo volvería a ascender.');
+        }
+        if (declarados.includes(nuevo)) {
+            throw new BadRequestException('Ese correo está en ADMIN_EMAILS (Railway): la cuenta se volvería superadmin al arrancar el servidor.');
+        }
+
+        const enUso = await this.userRepository.createQueryBuilder('u')
+            .where('LOWER(u.email) = :nuevo AND u.id <> :id', { nuevo, id: userId })
+            .getOne();
+        if (enUso) throw new ConflictException('Ese correo ya lo usa otra cuenta.');
+
+        user.email = nuevo;
+        await this.userRepository.save(user);
+        await this.dataSource.getRepository(RefreshToken).delete({ user: { id: userId } });
+        console.log(`[Admin] ${requesterId} cambió el correo de la cuenta ${userId}: ${anterior} → ${nuevo}`);
+
+        // Los avisos nunca deshacen el cambio: si el correo no sale, el cambio ya está hecho.
+        const nombre = [user.name, user.lastName].filter(Boolean).join(' ');
+        let avisados = 0;
+        for (const [to, esElNuevo] of [[anterior, false], [nuevo, true]] as const) {
+            try {
+                await this.mail?.sendEmailChanged(to, { name: nombre, oldEmail: anterior, newEmail: nuevo, esElNuevo });
+                if (this.mail) avisados++;
+            } catch (error: any) {
+                console.warn(`[Admin] No se pudo avisar a ${to} del cambio de correo: ${error?.message}`);
+            }
+        }
+        return {
+            message: `Correo cambiado de ${anterior} a ${nuevo}. Sus sesiones se cerraron${avisados === 2 ? ' y se avisó a los dos correos' : avisados === 1 ? ' y se avisó a uno de los dos correos' : '; no se pudo enviar el aviso por correo'}.`,
+            email: nuevo,
+        };
     }
 
     /**

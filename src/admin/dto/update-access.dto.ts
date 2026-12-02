@@ -1,5 +1,5 @@
 import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
-import { IsArray, IsBoolean, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
+import { IsArray, IsBoolean, IsEmail, IsIn, IsOptional, IsString, MinLength } from 'class-validator';
 import { APP_SECTIONS } from '../../common/app-sections';
 
 export class ResetClientPasswordDto {
@@ -11,6 +11,12 @@ export class ResetClientPasswordDto {
     @IsString()
     @MinLength(8, { message: 'La contraseña debe tener al menos 8 caracteres' })
     newPassword?: string;
+}
+
+export class CambiarCorreoDto {
+    @ApiProperty({ description: 'El correo nuevo con el que la persona iniciará sesión.', example: 'persona@empresa.com' })
+    @IsEmail({}, { message: 'Escribe un correo válido' })
+    email: string;
 }
 
 export class UpdateRoleDto {

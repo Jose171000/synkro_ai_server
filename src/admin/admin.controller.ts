@@ -10,7 +10,7 @@ import { ReportsService } from '../reports/reports.service';
 import { UpdateClientProfileDto } from './dto/update-client-profile.dto';
 import { CreatePaymentDto } from './dto/create-payment.dto';
 import { CreateClientDto } from './dto/create-client.dto';
-import { UpdateAccessDto, ResetClientPasswordDto, UpdateRoleDto } from './dto/update-access.dto';
+import { UpdateAccessDto, ResetClientPasswordDto, UpdateRoleDto, CambiarCorreoDto } from './dto/update-access.dto';
 import { SignupsService } from './signups.service';
 import { Inject } from '@nestjs/common';
 import type Redis from 'ioredis';
@@ -97,6 +97,15 @@ export class AdminController {
     })
     updateRole(@Param('id') id: string, @Body() dto: UpdateRoleDto, @Req() req) {
         return this.adminService.updateRole(id, dto.role, req.user.id);
+    }
+
+    @Patch('clients/:id/email')
+    @ApiOperation({
+        summary: 'Cambia el correo con el que una cuenta inicia sesión',
+        description: 'No sobre uno mismo, no a un correo que ya usa otra cuenta ni a uno de ADMIN_EMAILS. Cierra sus sesiones y avisa a su correo anterior y al nuevo.',
+    })
+    cambiarCorreo(@Param('id') id: string, @Body() dto: CambiarCorreoDto, @Req() req) {
+        return this.adminService.cambiarCorreo(id, dto.email, req.user.id);
     }
 
     @Post('clients/:id/reset-password')
