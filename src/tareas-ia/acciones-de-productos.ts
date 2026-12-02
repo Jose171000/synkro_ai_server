@@ -1,5 +1,6 @@
 import { Injectable } from '@nestjs/common';
 import { ProductsService } from '../products/products.service';
+import { RegeneracionMasivaService } from '../products/regeneracion-masiva.service';
 import { cambiarDescuento, cambiarInventario, CambioDeDescuento, pausarOReanudar } from '../mcp/mcp-write-tools';
 import type { ServiciosMcp } from '../mcp/mcp-tools';
 import type { AccesoMcp } from '../mcp/api-keys.service';
@@ -25,6 +26,7 @@ export class AccionesDeProductos {
         private readonly sync: SyncService,
         private readonly canales: ListingActionsService,
         private readonly cambios: ChangeRequestsService,
+        private readonly regeneracion: RegeneracionMasivaService,
     ) { }
 
     private servicios(): ServiciosMcp {
@@ -38,6 +40,28 @@ export class AccionesDeProductos {
     async ficha(a: Alcance, id: string): Promise<FichaDeProducto> {
         const e = await this.products.estadoParaCambiarInventario(id, a.userId, a.storeId);
         return { id, sku: e.sku, name: e.name, price: e.price, salePrice: e.salePrice, stock: e.stock, vinculos: e.vinculos };
+    }
+
+    /** ¿Ya estuvo en un canal (él o alguna variante de su grupo)? Solo se editan los que nunca estuvieron, como en el MCP. */
+    sinPublicar(a: Alcance, id: string) {
+        return this.products.estadoParaEditarSinPublicar(id, a.userId, a.storeId);
+    }
+
+    /** Cambia solo el nombre, y solo de un producto sin publicar. */
+    async renombrar(a: Alcance, id: string, nombre: string): Promise<{ resultado: string; detalle: string }> {
+        const estado = await this.sinPublicar(a, id);
+        if (estado.vinculado) return { resultado: 'no se hizo', detalle: 'Ya está vinculado a un canal de venta: cámbialo en la app.' };
+        await this.products.update(id, { name: nombre } as any, a.userId, a.storeId);
+        return { resultado: 'aplicado', detalle: 'Nombre cambiado.' };
+    }
+
+    /** Lanza la IA en segundo plano sobre esos productos (solo llena lo vacío). Devuelve la tanda para seguir su avance. */
+    iniciarContenido(a: Alcance, ids: string[]) {
+        return this.regeneracion.iniciar({ userId: a.userId, storeId: a.storeId }, ids);
+    }
+
+    estadoDeContenido(a: Alcance, loteId: string) {
+        return this.regeneracion.estado({ userId: a.userId, storeId: a.storeId }, loteId);
     }
 
     inventario(a: Alcance, cambio: { id: string; price?: number; stock?: number }) {

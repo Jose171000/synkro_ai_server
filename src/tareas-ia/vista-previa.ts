@@ -6,13 +6,15 @@ import { calcularDescuento } from '../sync/descuento-general';
  * mismas del MCP (docs/mcp.md): lo que no está en ningún canal se guarda al momento; lo publicado queda pendiente en
  * Marketplaces → Revisión; pausar y reanudar actúan al momento.
  */
-export const ACCIONES = ['precio', 'descuento', 'stock', 'apagar', 'prender'] as const;
+export const ACCIONES = ['precio', 'descuento', 'stock', 'renombrar', 'contenido', 'apagar', 'prender'] as const;
 export type AccionDeIa = (typeof ACCIONES)[number];
 
 export const ETIQUETA_DE_ACCION: Record<AccionDeIa, string> = {
     precio: 'Cambiar precios',
     descuento: 'Precios con descuento',
     stock: 'Cambiar stock',
+    renombrar: 'Cambiar nombres',
+    contenido: 'Completar con IA',
     apagar: 'Apagar productos',
     prender: 'Prender productos',
 };
@@ -27,11 +29,18 @@ export const LIMITES = {
     tareasAplicadasPorDia: 10,
     /** El stock que se puede poner o sumar de una vez: más es casi seguro un error de dedo. */
     stockMaximo: 100000,
+    /** Completar con IA tarda cerca de un minuto por producto y cuesta: una tarea admite pocos, y la tienda un tope por día. */
+    productosContenido: 25,
+    contenidoPorDia: 50,
 } as const;
 
 export interface ParametrosDeTarea {
     /** precio */
     cambio?: { tipo: 'porcentaje' | 'fijo'; valor: number };
+    /** renombrar: agregar texto al principio o al final del nombre, o reemplazar un texto por otro */
+    nombre?: { tipo: 'inicio' | 'final' | 'reemplazar'; texto?: string; buscar?: string; por?: string };
+    /** contenido: la tanda de IA que se lanzó al aplicar (para seguir su avance) */
+    loteId?: string;
     /** stock: poner una cantidad, o sumar o restar unidades */
     stock?: { tipo: 'fijo' | 'sumar' | 'restar'; valor: number };
     /** descuento */
@@ -72,6 +81,8 @@ export interface ItemDeVistaPrevia {
     nuevoPrecio?: number;
     antesStock?: number;
     nuevoStock?: number;
+    antesNombre?: string;
+    nuevoNombre?: string;
 }
 
 /** Los canales a los que Synkro sabe mandar un descuento. */
@@ -87,6 +98,30 @@ const enOtroEstado = (f: FichaDeProducto) => publicados(f).length === 0 && f.vin
 
 const NO_TOCAR = 'Se está publicando, tiene un error en un canal o está en otra tienda: revísalo en la app.';
 
+const NOMBRE_MAXIMO = 255;
+
+/** El nombre que quedaría, o por qué no se puede. Solo texto exacto: nada se inventa. */
+export function nuevoNombre(actual: string, c: NonNullable<ParametrosDeTarea['nombre']>): string | { motivo: string } {
+    const limpiar = (t: string) => t.replace(/\s+/g, ' ').trim();
+    let nuevo: string;
+    if (c.tipo === 'reemplazar') {
+        const buscar = c.buscar ?? '';
+        const escapado = buscar.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+        if (!buscar.trim() || !new RegExp(escapado, 'i').test(actual)) return { motivo: 'El nombre no contiene ese texto.' };
+        nuevo = limpiar(actual.replace(new RegExp(escapado, 'gi'), () => c.por ?? ''));
+    } else {
+        const texto = limpiar(c.texto ?? '');
+        if (!texto) return { motivo: 'Falta el texto que se agrega.' };
+        // Si ya lo tiene al principio o al final, no se repite.
+        if (c.tipo === 'inicio' ? actual.toLowerCase().startsWith(texto.toLowerCase()) : actual.toLowerCase().endsWith(texto.toLowerCase())) return { motivo: 'El nombre ya lo tiene.' };
+        nuevo = limpiar(c.tipo === 'inicio' ? `${texto} ${actual}` : `${actual} ${texto}`);
+    }
+    if (!nuevo) return { motivo: 'El nombre quedaría vacío.' };
+    if (nuevo.length > NOMBRE_MAXIMO) return { motivo: `El nombre pasaría de ${NOMBRE_MAXIMO} caracteres.` };
+    if (nuevo === actual) return { motivo: 'Ya se llama así.' };
+    return nuevo;
+}
+
 /** Qué pasaría con UN producto. No guarda nada. */
 export function armarItem(accion: AccionDeIa, p: ParametrosDeTarea, f: FichaDeProducto, hoy?: string): ItemDeVistaPrevia {
     const base = { productId: f.id, sku: f.sku, name: f.name };
@@ -100,6 +135,15 @@ export function armarItem(accion: AccionDeIa, p: ParametrosDeTarea, f: FichaDePr
             return { ...base, antes: accion === 'apagar' ? 'No está a la venta' : 'No está pausado', despues: '—', destino: 'no', motivo: accion === 'apagar' ? 'No está publicado en ningún canal de esta tienda.' : 'No está pausado en ningún canal.' };
         }
         return { ...base, antes: accion === 'apagar' ? `A la venta en ${canales.join(', ')}` : `Pausado en ${canales.join(', ')}`, despues: accion === 'apagar' ? 'Pausado' : 'A la venta', destino: 'inmediato' };
+    }
+
+    if (accion === 'renombrar' || accion === 'contenido') {
+        // Como en el MCP: solo se tocan productos que nunca estuvieron en un canal de venta.
+        if (f.vinculos.length) return { ...base, antes: f.name, despues: '—', destino: 'no', motivo: 'Está (o estuvo) en un canal de venta: eso se cambia en la app.' };
+        if (accion === 'contenido') return { ...base, antes: 'Campos por completar', despues: 'La IA completa solo lo que esté vacío', destino: 'inmediato' };
+        const nuevo = nuevoNombre(f.name, p.nombre!);
+        if (typeof nuevo !== 'string') return { ...base, antes: f.name, despues: '—', destino: 'no', motivo: nuevo.motivo };
+        return { ...base, antes: f.name, despues: nuevo, destino: 'inmediato', antesNombre: f.name, nuevoNombre: nuevo };
     }
 
     if (accion === 'stock') {
@@ -173,7 +217,9 @@ export function resumenDeAlcance(accion: AccionDeIa, items: readonly ItemDeVista
     const n = (d: Destino) => items.filter((i) => i.destino === d).length;
     const s = (d: Destino, uno: string, varios: string) => `${n(d)} ${n(d) === 1 ? uno : varios}`;
     const partes: string[] = [];
-    if (n('inmediato')) partes.push(accion === 'apagar' ? s('inmediato', 'se pausa al momento', 'se pausan al momento') : accion === 'prender' ? s('inmediato', 'vuelve a la venta al momento', 'vuelven a la venta al momento') : s('inmediato', 'se guarda al momento (no está en ningún canal)', 'se guardan al momento (no están en ningún canal)'));
+    if (n('inmediato') && accion === 'renombrar') partes.push(s('inmediato', 'se renombra al momento', 'se renombran al momento'));
+    else if (n('inmediato') && accion === 'contenido') partes.push(s('inmediato', 'se completa con IA (tarda cerca de un minuto cada uno)', 'se completan con IA (tardan cerca de un minuto cada uno)'));
+    else if (n('inmediato')) partes.push(accion === 'apagar' ? s('inmediato', 'se pausa al momento', 'se pausan al momento') : accion === 'prender' ? s('inmediato', 'vuelve a la venta al momento', 'vuelven a la venta al momento') : s('inmediato', 'se guarda al momento (no está en ningún canal)', 'se guardan al momento (no están en ningún canal)'));
     if (n('revision')) partes.push(s('revision', 'queda pendiente en Marketplaces → Revisión hasta que una persona lo apruebe', 'quedan pendientes en Marketplaces → Revisión hasta que una persona los apruebe'));
     if (n('no')) partes.push(s('no', 'no se toca', 'no se tocan'));
     return `${items.length} ${items.length === 1 ? 'producto' : 'productos'}: ${partes.join('; ') || 'nada que cambiar'}.`;

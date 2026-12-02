@@ -516,6 +516,8 @@ Código: `src/tareas-ia/`. La persona escribe lo que quiere («baja 10 % a las s
 | Cambiar precios | Porcentaje (sube o baja) o precio fijo; hasta ±50 % | `inventario.editar` |
 | Descuentos | Porcentaje o precio con descuento, con fecha de fin; o quitarlo; máximo 30 % | `inventario.editar` |
 | Cambiar stock | Poner una cantidad, o sumar o restar unidades; nunca baja de 0 ni pasa de 100 000 por producto | `inventario.editar` |
+| Cambiar nombres | Agregar texto al principio o al final, o reemplazar un texto por otro; solo productos que nunca estuvieron en un canal | `productos.editar` |
+| Completar con IA | La IA llena solo lo vacío (título, descripción, ficha, atributos) de productos que nunca estuvieron en un canal; hasta 25 por tarea y 50 por tienda al día | `productos.editar` |
 | Apagar / prender | Pausa o reanuda las publicaciones | `canales.publicar` |
 
 - **Siempre además `cambios.aprobar`.** Quien no puede aplicar usa «pedir aprobación»: la tarea queda esperando y le llega un correo a
@@ -528,4 +530,17 @@ Código: `src/tareas-ia/`. La persona escribe lo que quiere («baja 10 % a las s
 - **Deshacer:** lo guardado vuelve a su valor, lo que sigue esperando en Revisión se retira, y lo pausado se reanuda. Lo que ya se
   aprobó y se envió a un canal no se deshace solo: se avisa.
 - **Registro:** `strategy_ai_tasks` guarda el pedido, la vista previa, quién la pidió y quién la aplicó, y lo que pasó con cada producto.
-- Fuera de esta versión: crear productos, completar contenido y editar datos con IA (el MCP ya los tiene para productos sin publicar).
+- **Completar con IA corre en segundo plano:** usa la misma tanda de «Regenerar con IA» en masa (una a la vez por tienda). La tarea queda «aplicando» y se sigue sola cada vez que se mira la lista; si el servidor se reinicia, a los pocos minutos se cierra marcando lo que no se hizo. No se deshace (solo llenó campos vacíos).
+- **Deshacer un cambio de nombre** vuelve al nombre de antes solo si nadie lo volvió a cambiar.
+- Fuera de esta versión: crear productos con IA (el MCP ya los tiene).
+
+## 7n. Espacio del proyecto (estilo Basecamp)
+
+Código: `src/estrategia/espacio*.ts`, `checkins*.ts`. En cada proyecto, junto al Tablero, hay «Espacio del proyecto» (cada persona recuerda su vista).
+
+- **Tablón de mensajes** con respuestas (un solo nivel). Escribe la agencia o quien tenga `solicitudes.crear`; borra el autor o la agencia. Al escribir, llega un correo al otro lado (cliente si escribió el equipo; equipo si escribió el cliente), como máximo uno cada 10 minutos por persona y proyecto.
+- **Documentos:** enlaces (solo http/https) y **archivos** (PDF, Word, Excel, PowerPoint, imagen, CSV, texto; hasta 5 MB, 25 por proyecto). Se guardan en la base de datos, no en una dirección pública: solo los descarga quien ve el proyecto, siempre como descarga. Se valida el tipo por cómo empieza el archivo. Si algún día pesan mucho, se pasan a un almacenamiento de archivos (R2).
+- **Pendientes en listas** (los mismos del Tablero), **agenda** (reuniones, fechas y cierre) y **solicitudes del cliente**; la agencia puede «convertir en tarea de este proyecto» el pendiente que nació de una solicitud.
+- **Check-ins automáticos:** hasta 3 por proyecto; la agencia elige la pregunta y el día (a las 9:00 de Lima). Ese día sale un correo al equipo a cargo y al cliente con permiso de contestar; cada persona responde una vez por ronda (puede cambiarla). El primer aviso sale en la ronda siguiente a la creación.
+- **Gráfico de colina:** hasta 6 puntos (parte del trabajo y momento de 0 a 100: cuesta arriba se descubre, cuesta abajo se ejecuta). Lo mueve la agencia; el cliente lo ve.
+- Rutas: `/estrategia/espacio/:projectId`, `/estrategia/checkins/:projectId`, `POST /estrategia/solicitudes/:id/convertir`. Tablas: `strategy_posts`, `strategy_documents`, `strategy_checkins`, `strategy_checkin_answers`, `strategy_hill_points`.

@@ -32,6 +32,6 @@ import { CreacionUnica } from './creacion-unica';
   ],
   controllers: [ProductsController],
   providers: [ProductsService, ProductGroupsService, CreacionUnica, RegeneracionMasivaService, VariantCompatService, SkuGeneratorService, SectionAccessGuard, SkuUnicoService],
-  exports: [ProductsService, ProductGroupsService, SkuGeneratorService],
+  exports: [ProductsService, ProductGroupsService, SkuGeneratorService, RegeneracionMasivaService],
 })
 export class ProductModule { }

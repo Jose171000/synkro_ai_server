@@ -18,6 +18,8 @@ export const PERMISO_DE_ACCION: Record<AccionDeIa, Permiso> = {
     precio: 'inventario.editar',
     descuento: 'inventario.editar',
     stock: 'inventario.editar',
+    renombrar: 'productos.editar',
+    contenido: 'productos.editar',
     apagar: 'canales.publicar',
     prender: 'canales.publicar',
 };
@@ -67,7 +69,8 @@ export class TareasIaService {
 
     async listar(storeId: string) {
         const filas = await this.tareas.find({ where: { store: { id: storeId } }, relations: { createdBy: true, decidedBy: true }, order: { createdAt: 'DESC' }, take: 30 });
-        return filas.map((t) => this.vista(t));
+        const al_dia = await Promise.all(filas.map((t) => this.sincronizarContenido(t, storeId)));
+        return al_dia.map((t) => this.vista(t));
     }
 
     private async tarea(storeId: string, id: string): Promise<TareaIa> {
@@ -114,6 +117,9 @@ export class TareasIaService {
         if (!productos.length) throw new BadRequestException('No encontré productos con eso en tu tienda. Prueba con el nombre o el SKU.');
         if (productos.length > LIMITES.productosPorTarea) throw new BadRequestException(`Son más de ${LIMITES.productosPorTarea} productos, que es el máximo por tarea. Acota el pedido (por categoría, nombre o SKU).`);
 
+        if (plan.accion === 'contenido' && productos.length > LIMITES.productosContenido) {
+            throw new BadRequestException(`Completar con IA admite hasta ${LIMITES.productosContenido} productos por tarea (cada uno tarda cerca de un minuto). Acota el pedido por nombre, categoría o SKU.`);
+        }
         const alcance: Alcance = { userId, storeId };
         const items: ItemDeVistaPrevia[] = [];
         for (const p of productos) {
@@ -157,6 +163,12 @@ export class TareasIaService {
                 const r: any = await this.acciones.pausarOReanudar(a, t.action === 'apagar' ? 'pause' : 'resume', item.productId);
                 return { ...base, resultado: r.resultado, detalle: r.detalle };
             }
+            if (t.action === 'renombrar') {
+                const ficha = await this.acciones.ficha(a, item.productId);
+                if (ficha.name !== item.antesNombre) return { ...base, resultado: 'no se hizo', detalle: 'El nombre cambió desde la vista previa: vuelve a preparar la tarea.' };
+                const r = await this.acciones.renombrar(a, item.productId, item.nuevoNombre!);
+                return { ...base, resultado: r.resultado, detalle: r.detalle };
+            }
             // Entre la vista previa y ahora el precio pudo cambiar: no se aplica sobre números viejos.
             const f = await this.acciones.ficha(a, item.productId);
             if (t.action === 'stock') {
@@ -184,6 +196,66 @@ export class TareasIaService {
     }
 
     /**
+     * Completar con IA no es inmediato: se lanza la tanda de IA de la tienda (la misma de «Regenerar con IA» en masa) y la tarea queda
+     * «aplicando» mientras corre. Cada vez que se mira la lista se sigue su avance, y al terminar queda «aplicada».
+     */
+    private async aplicarContenido(t: TareaIa, a: Alcance, aplicables: ItemDeVistaPrevia[]): Promise<void> {
+        const resultados: ResultadoDeItem[] = [];
+        const ids: string[] = [];
+        for (const item of aplicables) {
+            const e = await this.acciones.sinPublicar(a, item.productId).catch(() => null);
+            if (!e || e.vinculado) resultados.push({ productId: item.productId, sku: item.sku, resultado: 'no se hizo', detalle: 'Ya está vinculado a un canal de venta: complétalo en la app.' });
+            else ids.push(item.productId);
+        }
+        if (!ids.length) {
+            await this.tareas.update({ id: t.id }, { status: 'aplicada', result: resultados, appliedAt: new Date() });
+            return;
+        }
+        try {
+            const lote = await this.acciones.iniciarContenido(a, ids);
+            await this.tareas.update({ id: t.id }, {
+                params: { ...t.params, loteId: lote.id },
+                result: [...resultados, ...lote.items.map((i) => ({ productId: i.productId, sku: i.sku, resultado: 'en curso', detalle: i.etiqueta }))],
+            });
+        } catch (e) {
+            // No arrancó (por ejemplo, ya hay otra tanda de IA en esta tienda): la tarea queda como estaba y se dice por qué.
+            await this.tareas.update({ id: t.id }, { status: t.status, decidedBy: null, decidedAt: null });
+            throw e;
+        }
+    }
+
+    /** Si la tarea de IA sigue corriendo, trae su avance; cuando termina, la deja «aplicada» con lo que pasó con cada producto. */
+    private async sincronizarContenido(t: TareaIa, storeId: string): Promise<TareaIa> {
+        if (t.action !== 'contenido' || t.status !== 'aplicando' || !t.decidedBy?.id) return t;
+        const a: Alcance = { userId: t.decidedBy.id, storeId };
+        const loteId = t.params?.loteId;
+        // Sin tanda y con varios minutos de «aplicando»: el servidor se reinició antes de lanzarla.
+        if (!loteId) {
+            if (t.decidedAt && Date.now() - t.decidedAt.getTime() < 10 * 60_000) return t;
+            const interrumpida = t.items.filter((i) => i.destino !== 'no').map((i) => ({ productId: i.productId, sku: i.sku, resultado: 'no se hizo', detalle: 'Se interrumpió antes de empezar. Vuelve a prepararla.' }));
+            await this.tareas.update({ id: t.id, status: 'aplicando' }, { status: 'aplicada', result: interrumpida, appliedAt: new Date() });
+            return { ...t, status: 'aplicada', result: interrumpida };
+        }
+        let estado;
+        try {
+            estado = await this.acciones.estadoDeContenido(a, loteId);
+        } catch {
+            return t;
+        }
+        const delLote: ResultadoDeItem[] = estado.items.map((i) => ({
+            productId: i.productId,
+            sku: i.sku,
+            resultado: i.estado === 'listo' ? 'hecho' : i.estado === 'sin_cambios' ? 'sin cambios' : i.estado === 'error' ? 'no se hizo' : 'en curso',
+            detalle: i.mensaje ?? (i.estado === 'listo' ? 'Completado.' : i.estado === 'sin_cambios' ? 'Ya estaba completo.' : i.etiqueta),
+        }));
+        const delLoteIds = new Set(delLote.map((x) => x.productId));
+        const result = [...(t.result ?? []).filter((r) => !delLoteIds.has(r.productId)), ...delLote];
+        const cambios: Partial<TareaIa> = estado.terminado ? { result, status: 'aplicada', appliedAt: new Date() } : { result };
+        await this.tareas.update({ id: t.id, status: 'aplicando' }, cambios);
+        return { ...t, ...cambios } as TareaIa;
+    }
+
+    /**
      * Aprobar y aplicar. Exige poder aprobar cambios y el permiso de lo que toca. Lo que no está en ningún canal se guarda; lo
      * publicado queda pendiente en Marketplaces → Revisión (una persona lo aprueba allí); pausar y reanudar actúan al momento.
      */
@@ -198,12 +270,21 @@ export class TareasIaService {
         if ((await this.tareas.count({ where: { store: { id: storeId }, status: In(['aplicando', 'aplicada', 'deshecha']), decidedAt: MoreThan(desde) } })) >= LIMITES.tareasAplicadasPorDia) {
             throw new BadRequestException(`Esta tienda ya aplicó ${LIMITES.tareasAplicadasPorDia} tareas hoy. Vuelve a intentarlo mañana.`);
         }
+        if (t.action === 'contenido') {
+            const delDia = await this.tareas.find({ where: { store: { id: storeId }, action: 'contenido', status: In(['aplicando', 'aplicada']), decidedAt: MoreThan(desde) }, select: { id: true, items: true } });
+            const usados = delDia.reduce((n, x) => n + x.items.filter((i) => i.destino !== 'no').length, 0);
+            if (usados + aplicables.length > LIMITES.contenidoPorDia) throw new BadRequestException(`Esta tienda ya usó la IA para completar ${usados} productos hoy; el tope es ${LIMITES.contenidoPorDia} por día. Vuelve a intentarlo mañana.`);
+        }
         // Una sola persona la toma: dos clics (o dos aprobadores) no la aplican dos veces.
         const inicio = new Date();
         const tomada = await this.tareas.update({ id, status: In(['propuesta', 'por_aprobar']) }, { status: 'aplicando', decidedBy: { id: userId } as any, decidedAt: inicio });
         if (!tomada.affected) throw new BadRequestException('Esta tarea ya se está aplicando.');
 
         const alcance: Alcance = { userId, storeId };
+        if (t.action === 'contenido') {
+            await this.aplicarContenido(t, alcance, aplicables);
+            return this.vista(await this.tarea(storeId, id));
+        }
         const resultados: ResultadoDeItem[] = [];
         for (const item of aplicables) resultados.push(await this.ejecutar(t, item, alcance));
         // Para poder retirar lo pendiente al deshacer: qué solicitudes de Revisión salieron de esta tarea.
@@ -275,6 +356,7 @@ export class TareasIaService {
         const t = await this.tarea(storeId, id);
         this.exigirPermisos(t.action, permisos);
         if (t.status !== 'aplicada') throw new BadRequestException('Solo se puede deshacer una tarea que ya se aplicó, y una sola vez.');
+        if (t.action === 'contenido') throw new BadRequestException('Completar con IA no se deshace: solo llenó campos que estaban vacíos. Si algo no te gusta, edítalo en el producto.');
         const tomada = await this.tareas.update({ id, status: 'aplicada' }, { status: 'deshecha', undoneAt: new Date() });
         if (!tomada.affected) throw new BadRequestException('Esta tarea ya se deshizo.');
 
@@ -298,6 +380,12 @@ export class TareasIaService {
                     const ahora = await this.acciones.ficha(a, r.productId);
                     if (ahora.stock !== item.nuevoStock) { salida.push({ ...base, resultado: 'revisar', detalle: `El stock ya cambió (ahora ${ahora.stock}): ajústalo a mano en la app.` }); continue; }
                     const x: any = await this.acciones.inventario(a, { id: r.productId, stock: item.antesStock });
+                    salida.push({ ...base, resultado: x.resultado === 'aplicado' ? 'deshecho' : 'revisar', detalle: x.detalle });
+                } else if (r.resultado === 'aplicado' && t.action === 'renombrar') {
+                    // Si alguien lo volvió a cambiar, no se pisa su cambio.
+                    const ahora = await this.acciones.ficha(a, r.productId);
+                    if (ahora.name !== item.nuevoNombre) { salida.push({ ...base, resultado: 'revisar', detalle: `El nombre ya cambió (ahora «${ahora.name}»): cámbialo a mano en la app.` }); continue; }
+                    const x = await this.acciones.renombrar(a, r.productId, item.antesNombre!);
                     salida.push({ ...base, resultado: x.resultado === 'aplicado' ? 'deshecho' : 'revisar', detalle: x.detalle });
                 } else if (r.resultado === 'aplicado' && t.action === 'precio') {
                     const x: any = await this.acciones.inventario(a, { id: r.productId, price: item.antesPrecio ?? undefined });

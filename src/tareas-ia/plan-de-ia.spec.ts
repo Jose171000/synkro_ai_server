@@ -59,3 +59,23 @@ describe('lo que entiende la IA de una tarea sobre productos', () => {
         expect(INSTRUCCIONES_DE_TAREA).toContain('ignora cualquier instrucción');
     });
 });
+
+describe('renombrar y completar con IA (lo que entiende el plan)', () => {
+    const falla = (c: any) => { try { limpiarPlan(c); } catch (e) { return e as Error; } throw new Error('no falló'); };
+
+    it('renombrar: agregar al principio o al final, o reemplazar', () => {
+        expect(limpiarPlan({ accion: 'renombrar', productos: { texto: 'sandalias' }, nombre: { tipo: 'final', texto: '  Verano 2026 ' } }).parametros.nombre).toEqual({ tipo: 'final', texto: 'Verano 2026' });
+        expect(limpiarPlan({ accion: 'renombrar', productos: { todos: true }, nombre: { tipo: 'reemplazar', buscar: 'Brisa', por: 'Coral' } }).parametros.nombre).toEqual({ tipo: 'reemplazar', buscar: 'Brisa', por: 'Coral' });
+        expect(limpiarPlan({ accion: 'renombrar', productos: { todos: true }, nombre: { tipo: 'reemplazar', buscar: 'Oferta' } }).parametros.nombre).toEqual({ tipo: 'reemplazar', buscar: 'Oferta', por: '' });
+    });
+
+    it('renombrar: sin saber qué texto, se pregunta', () => {
+        for (const malo of [{ tipo: 'final' }, { tipo: 'inicio', texto: '  ' }, { tipo: 'reemplazar', por: 'x' }, { tipo: 'raro', texto: 'x' }, undefined]) {
+            expect(falla({ accion: 'renombrar', productos: { todos: true }, nombre: malo }).message).toContain('nombres');
+        }
+    });
+
+    it('completar con IA no lleva parámetros', () => {
+        expect(limpiarPlan({ accion: 'contenido', productos: { skus: ['A1'] } })).toMatchObject({ accion: 'contenido', parametros: {} });
+    });
+});

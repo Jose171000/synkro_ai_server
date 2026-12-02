@@ -74,3 +74,37 @@ describe('qué pasaría con un producto', () => {
         expect(resumenDeAlcance('precio', items)).toBe('3 productos: 1 se guarda al momento (no está en ningún canal); 1 queda pendiente en Marketplaces → Revisión hasta que una persona lo apruebe; 1 no se toca.');
     });
 });
+
+describe('renombrar y completar con IA', () => {
+    const sinCanal = ficha({ name: 'Sandalia Brisa', vinculos: [] });
+
+    it('agrega al principio o al final sin repetir y sin pasarse del largo', () => {
+        expect(armarItem('renombrar', { nombre: { tipo: 'final', texto: 'Verano 2026' } }, sinCanal)).toMatchObject({ antes: 'Sandalia Brisa', despues: 'Sandalia Brisa Verano 2026', destino: 'inmediato', antesNombre: 'Sandalia Brisa', nuevoNombre: 'Sandalia Brisa Verano 2026' });
+        expect(armarItem('renombrar', { nombre: { tipo: 'inicio', texto: 'Nueva' } }, sinCanal)).toMatchObject({ despues: 'Nueva Sandalia Brisa' });
+        expect(armarItem('renombrar', { nombre: { tipo: 'final', texto: 'brisa' } }, sinCanal)).toMatchObject({ destino: 'no', motivo: 'El nombre ya lo tiene.' });
+        expect(armarItem('renombrar', { nombre: { tipo: 'final', texto: 'x'.repeat(300) } }, sinCanal)).toMatchObject({ destino: 'no', motivo: expect.stringContaining('255') });
+    });
+
+    it('reemplaza texto sin distinguir mayúsculas, y trata los símbolos como letras', () => {
+        expect(armarItem('renombrar', { nombre: { tipo: 'reemplazar', buscar: 'brisa', por: 'Coral' } }, sinCanal)).toMatchObject({ despues: 'Sandalia Coral' });
+        expect(armarItem('renombrar', { nombre: { tipo: 'reemplazar', buscar: 'Sandalia', por: '' } }, sinCanal)).toMatchObject({ despues: 'Brisa' });
+        expect(armarItem('renombrar', { nombre: { tipo: 'reemplazar', buscar: 'verano', por: 'x' } }, sinCanal)).toMatchObject({ destino: 'no', motivo: 'El nombre no contiene ese texto.' });
+        const conSimbolos = ficha({ name: 'Polo (M) 100% algodón', vinculos: [] });
+        expect(armarItem('renombrar', { nombre: { tipo: 'reemplazar', buscar: '(M)', por: '(L)' } }, conSimbolos)).toMatchObject({ despues: 'Polo (L) 100% algodón' });
+        expect(armarItem('renombrar', { nombre: { tipo: 'reemplazar', buscar: '.*', por: 'x' } }, sinCanal)).toMatchObject({ destino: 'no' });
+    });
+
+    it('solo toca productos que nunca estuvieron en un canal', () => {
+        const publicado = ficha({ vinculos: [enCanal('falabella')] });
+        expect(armarItem('renombrar', { nombre: { tipo: 'final', texto: 'x' } }, publicado)).toMatchObject({ destino: 'no', motivo: expect.stringContaining('canal de venta') });
+        expect(armarItem('contenido', {}, publicado)).toMatchObject({ destino: 'no' });
+        expect(armarItem('contenido', {}, ficha({ vinculos: [enCanal('ripley', 'removed')] }))).toMatchObject({ destino: 'no' });
+        expect(armarItem('contenido', {}, sinCanal)).toMatchObject({ destino: 'inmediato', despues: expect.stringContaining('vacío') });
+    });
+
+    it('resume el alcance con palabras que concuerdan', () => {
+        const uno = [armarItem('renombrar', { nombre: { tipo: 'final', texto: 'x' } }, sinCanal)];
+        expect(resumenDeAlcance('renombrar', uno)).toBe('1 producto: 1 se renombra al momento.');
+        expect(resumenDeAlcance('contenido', [...uno, ...uno])).toBe('2 productos: 2 se completan con IA (tardan cerca de un minuto cada uno).');
+    });
+});
