@@ -1,3 +1,4 @@
+import { CategoriasBloqueadasModule } from '../categories/categorias-bloqueadas.module';
 import { Module } from '@nestjs/common';
 import { AiService } from './ai.service';
 import { AiController } from './ai.controller';
@@ -18,7 +19,7 @@ import { AiUsageLog } from './uso-ia/ai-usage.entity';
 import { UsoIaController, UsoIaService } from './uso-ia/uso-ia.service';
 
 @Module({
-  imports: [CategoryModule, SyncModule, StoresModule, TypeOrmModule.forFeature([MarketplaceConnection, MarketplaceCategory, MarketplaceValueList, Product, AiUsageLog])],
+  imports: [CategoriasBloqueadasModule, CategoryModule, SyncModule, StoresModule, TypeOrmModule.forFeature([MarketplaceConnection, MarketplaceCategory, MarketplaceValueList, Product, AiUsageLog])],
   controllers: [AiController, FalabellaPrepController, UsoIaController],
   providers: [UsoIaService, AiService, ProductVisionService, ChannelAttributesService, FalabellaAutoPrepService, ProductLaunchService],
   exports: [AiService, ProductVisionService, FalabellaAutoPrepService, ProductLaunchService],

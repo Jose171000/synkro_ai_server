@@ -1,7 +1,9 @@
+import { CategoriasBloqueadasService, CLAVE_CATEGORIA_RETIRADA } from '../categories/categorias-bloqueadas.service';
+import { ListingLink } from '../sync/entities/listing-link.entity';
 import { valorConAjuste } from '../products/ajustes-de-canal';
 import { mencionaOtroCanal } from './otro-canal';
 import { opcionCercana } from '../common/opcion-cercana';
-import { Injectable, Logger, OnModuleInit } from '@nestjs/common';
+import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import { Product } from '../products/entities/product.entity';
@@ -72,6 +74,7 @@ export class FalabellaAutoPrepService implements OnModuleInit {
         @InjectRepository(Product)
         private readonly products: Repository<Product>,
         private readonly vision: ProductVisionService,
+        @Optional() private readonly bloqueadas?: CategoriasBloqueadasService,
     ) { }
 
     /** Las categorías de Falabella más cercanas al producto: por significado primero y, si faltan, por palabras. */
@@ -93,6 +96,15 @@ export class FalabellaAutoPrepService implements OnModuleInit {
     private async admiteVariantes(scope: SyncScope, categoryId: string, connectionId: string): Promise<boolean> {
         try {
             return (await this.sync.falabellaCategoryVariants(scope, categoryId, connectionId)).admiteVariantes;
+        } catch {
+            return false;
+        }
+    }
+
+    /** Una ficha que ya está publicada conserva su categoría. */
+    private async tieneFichaEnFalabella(productId: string): Promise<boolean> {
+        try {
+            return !!(await this.products.manager.count(ListingLink, { where: { product: { id: productId }, marketplace: 'falabella', syncStatus: 'published' } }));
         } catch {
             return false;
         }
@@ -157,6 +169,17 @@ export class FalabellaAutoPrepService implements OnModuleInit {
         const descartadas: string[] = (attrs._categoriasMalas?.falabella ?? []).map(String);
         let categoryId = this.sync.categoriaFalabella(product);
         let categoriaAuto = false;
+        // Las categorías que esta tienda no puede usar se saltan en silencio: se elige otra como si no existieran.
+        const noHabilitadas = await this.bloqueadas?.idsDe(scope.storeId) ?? new Set<string>();
+        descartadas.push(...noHabilitadas);
+        if (categoryId && noHabilitadas.has(String(categoryId)) && !(await this.tieneFichaEnFalabella(productId))) {
+            attrs[CLAVE_CATEGORIA_RETIRADA] = [...new Set([...(attrs[CLAVE_CATEGORIA_RETIRADA] ?? []).map(String), String(categoryId)])].slice(-10);
+            delete ids.falabella_category_id;
+            delete attrs.falabella_category_id;
+            delete attrs._categoriaManual;
+            delete attrs._categoriaVerificada;
+            categoryId = undefined;
+        }
         // Un producto con variantes tiene UNA categoría: si el grupo ya la tiene, esta variante la hereda y no se vuelve a categorizar.
         const familiaDeCategoria = await this.sync.familiaDe(scope, productId);
         if (!categoryId && familiaDeCategoria.length > 1) {

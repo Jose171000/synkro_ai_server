@@ -105,6 +105,10 @@ const TABLA: Record<string, string> = {
     'Sync GET /sync/mass-removal/preview': 'canales.publicar',
     'Sync GET /sync/mass-removal/status': 'canales.publicar',
     'Sync POST /sync/mass-removal': 'canales.publicar',
+    // Además solo superadmin (RolesGuard).
+    'Sync GET /sync/falabella/blocked-categories': 'canales.conectar',
+    'Sync POST /sync/falabella/blocked-categories': 'canales.conectar',
+    'Sync DELETE /sync/falabella/blocked-categories/:categoryId': 'canales.conectar',
     'Sync GET /sync/ripley/diagnostico': 'canales.conectar',
     'Sync GET /sync/ripley/categorias': 'canales.conectar',
     'Sync GET /sync/ripley/brands': 'canales.publicar',

@@ -1,3 +1,4 @@
+import { CategoriasBloqueadasService, sinCategoriaNoHabilitada } from '../categories/categorias-bloqueadas.service';
 import { MAX_DESCRIPCION_CORTA } from './ripley/ripley-publicacion';
 import { BLOQUEO_MELI, explicarBloqueoMeli } from './meli/moderacion-meli';
 import { modeloParaMeli } from './meli/modelo-meli';
@@ -35,7 +36,7 @@ import { opcionCercana } from '../common/opcion-cercana';
 import { ContenidoComun, planDeContenidoComun } from '../products/contenido-de-grupo';
 import { ejesQueSeparanFamilias, sufijoDeFamilia } from './falabella/falabella-fields';
 import { opcionCercana as opcionCercanaDeLista } from '../common/opcion-cercana';
-import { ATRIBUTOS_DE_SISTEMA, esAtributoDeSistema, atributosQueNoAplican, atributosObligatoriosAprendidos, camposDeVariacion, categoriaAdmiteVariantes, variacionPorTallaYColor, decodificarEntidades, esCampoNumerico, soloElNumero, leerAtributosVacios, claveDeAtributo, leerAtributosNoAplicables, esCategoriaEquivocada, leerLimitesDeLongitud, limiteDeLongitud, recortarTexto } from './falabella/falabella-fields';
+import { ATRIBUTOS_DE_SISTEMA, esAtributoDeSistema, atributosQueNoAplican, atributosObligatoriosAprendidos, camposDeVariacion, categoriaAdmiteVariantes, variacionPorTallaYColor, decodificarEntidades, esCampoNumerico, soloElNumero, leerAtributosVacios, claveDeAtributo, leerAtributosNoAplicables, esCategoriaEquivocada, esCategoriaNoHabilitada, AVISO_CATEGORIA_A_CAMBIAR, leerLimitesDeLongitud, limiteDeLongitud, recortarTexto } from './falabella/falabella-fields';
 import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import { randomUUID } from 'crypto';
@@ -211,7 +212,23 @@ export class SyncService implements OnModuleInit {
         private readonly saleAlerts: SaleAlertsService,
         @Optional() private readonly variantImport?: FalabellaVariantImportService,
         @Optional() private readonly publicPage?: FalabellaPublicPageService,
+        @Optional() private readonly bloqueadas?: CategoriasBloqueadasService,
     ) { }
+
+    /** Falabella no deja a la tienda usar la categoría del producto: se anota para la tienda y se le quita para que se elija otra. */
+    private async bloquearCategoriaDeTienda(product: Product, mensaje: string): Promise<boolean> {
+        const categoria = this.categoriaFalabella(product);
+        if (!categoria || !this.bloqueadas) return false;
+        const conTienda = await this.productRepository.findOne({ where: { id: product.id }, relations: { store: true } });
+        const storeId = (conTienda as any)?.store?.id;
+        if (!storeId) return false;
+        await this.bloqueadas.bloquear(storeId, { categoryId: String(categoria), reason: mensaje, sku: product.sku });
+        const { atributos, ids } = sinCategoriaNoHabilitada(product, String(categoria));
+        await this.productRepository.update(product.id, { aiAttributes: atributos, marketplaceIds: ids } as any);
+        product.aiAttributes = atributos as any;
+        product.marketplaceIds = ids as any;
+        return true;
+    }
 
     // ─────────────────────────────────────────────────────────────
     // Cuentas de canales de una tienda
@@ -1759,7 +1776,9 @@ export class SyncService implements OnModuleInit {
     /** Categorías de Falabella donde se puede publicar, filtradas por texto. */
     async searchFalabellaCategories(scope: SyncScope, term: string, connectionId?: string): Promise<FalabellaCategory[]> {
         const connection = await this.resolveConnection(scope.storeId, 'falabella', connectionId);
-        return this.falabellaApi.searchCategories(this.credentialsOf(connection), term);
+        const encontradas = await this.falabellaApi.searchCategories(this.credentialsOf(connection), term);
+        const bloqueadas = await this.bloqueadas?.idsDe(scope.storeId) ?? new Set<string>();
+        return encontradas.filter((c) => !bloqueadas.has(String(c.id)));
     }
 
     /** La categoría de Falabella de cada variante de un grupo: cuántas no tienen, cuántas usan cada una y cuál conviene dar a las que faltan. Solo consulta. */
@@ -2650,8 +2669,14 @@ export class SyncService implements OnModuleInit {
         const marcas = await this.falabellaApi.brandsIndex(credentials).catch(() => null);
         const normalizar = (t: string) => t.trim().normalize('NFD').replace(/\p{Diacritic}/gu, '').toLowerCase();
 
+        const bloqueadas = await this.bloqueadas?.idsDe(scope.storeId) ?? new Set<string>();
         for (const product of products) {
             const categoria = this.categoriaFalabella(product);
+            // Una categoría que la tienda no puede usar no se envía: Falabella la rechazaría.
+            if (categoria && bloqueadas.has(String(categoria))) {
+                rechazados.push({ sku: product.sku, nombre: product.name, motivo: 'su categoría de Falabella necesita cambiarse: publícalo desde el producto o elige otra en «Preparar para Falabella»' });
+                continue;
+            }
             let paraValidar = product;
             const marca = String((product.aiAttributes as any)?.brand ?? '').trim();
             if (marcas && marca && normalizar(marca) !== 'generico') {
@@ -3037,11 +3062,12 @@ export class SyncService implements OnModuleInit {
                 await this.productRepository.update(link.product.id, { aiAttributes: nuevos } as any);
                 link.product.aiAttributes = nuevos as any;
             }
-            const categoriaMala = !!error && !!link.product && esCategoriaEquivocada(error);
+            const noHabilitada = !!error && !!link.product && esCategoriaNoHabilitada(error) && await this.bloquearCategoriaDeTienda(link.product, error);
+            const categoriaMala = !noHabilitada && !!error && !!link.product && esCategoriaEquivocada(error);
             if (categoriaMala) await this.descartarCategoria(link.product);
             if (error) {
                 link.syncStatus = 'error';
-                link.lastError = noAplican.length
+                link.lastError = noHabilitada ? AVISO_CATEGORIA_A_CAMBIAR : noAplican.length
                     ? `${error} — se quitaron esos datos: vuelve a publicar.`
                     : vacios.length ? `${error} — ahora se pide como obligatorio: complétalo en «Revisar y editar los datos» (elige una opción de la lista) y vuelve a publicar.`
                     : categoriaMala ? `${error} — Synkro descartó esa categoría: al pulsar Publicar de nuevo elegirá otra.` : error;
@@ -3080,7 +3106,9 @@ export class SyncService implements OnModuleInit {
         if (estado.failedRecords > 0) {
             // Se listan los primeros motivos: con el detalle a la vista se
             // puede corregir sin entrar a buscarlo a otra pantalla.
-            const detalle = estado.errors
+            // La restricción de categoría de la tienda no se le muestra a la persona: solo qué hacer.
+            const errores = estado.errors.map(e => (esCategoriaNoHabilitada(e.message) ? { ...e, message: AVISO_CATEGORIA_A_CAMBIAR } : e));
+            const detalle = errores
                 .slice(0, 3)
                 .map(e => `${e.sku ? e.sku + ': ' : ''}${e.message}`)
                 .join(' — ');
@@ -3090,7 +3118,7 @@ export class SyncService implements OnModuleInit {
                 title: `Falabella rechazó ${estado.failedRecords} ${estado.failedRecords === 1 ? 'producto' : 'productos'}`,
                 body: detalle || 'Revisa el detalle del lote en Marketplaces.',
                 marketplace: 'falabella',
-                meta: { feedId: feed.externalFeedId, errors: estado.errors.slice(0, 10) },
+                meta: { feedId: feed.externalFeedId, errors: errores.slice(0, 10) },
             });
         }
 
@@ -4000,9 +4028,11 @@ export class SyncService implements OnModuleInit {
                     { delay: minutos * 60_000, jobId: `qc-fotos-auto-${connectionId}-${enlace.product.sku}-${ventanaAuto}` },
                 );
             } else if (estado.status === 'rejected') {
-                const categoriaMala = esCategoriaEquivocada(estado.reason);
+                const noHabilitada = esCategoriaNoHabilitada(estado.reason) && await this.bloquearCategoriaDeTienda(enlace.product, String(estado.reason));
+                const categoriaMala = !noHabilitada && esCategoriaEquivocada(estado.reason);
                 if (categoriaMala) await this.descartarCategoria(enlace.product);
-                const motivo = (estado.reason ? `Falabella rechazó la ficha: ${estado.reason}` : 'Falabella rechazó la ficha en su control de calidad.')
+                const motivo = noHabilitada ? AVISO_CATEGORIA_A_CAMBIAR
+                    : (estado.reason ? `Falabella rechazó la ficha: ${estado.reason}` : 'Falabella rechazó la ficha en su control de calidad.')
                     + (categoriaMala ? ' — Synkro descartó esa categoría. Falabella ya creó esta ficha: elimínala en el Seller Center y vuelve a publicar para que se elija otra.' : '');
                 const cambio = enlace.syncStatus !== 'error' || enlace.lastError !== motivo;
                 enlace.syncStatus = 'error';

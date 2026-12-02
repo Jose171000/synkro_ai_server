@@ -1,3 +1,5 @@
+import { CategoriasBloqueadasService } from '../categories/categorias-bloqueadas.service';
+import { BloquearCategoriaDto } from './dto/bloquear-categoria.dto';
 import { RetiroMasivoService } from './retiro-masivo.service';
 import { RetiroMasivoDto } from './dto/retiro-masivo.dto';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -94,7 +96,42 @@ export class SyncController {
         private readonly ripleyCatalogo: RipleyCatalogoService,
         private readonly ripleyPublicacion: RipleyPublicacionService,
         private readonly retiroMasivo: RetiroMasivoService,
+        private readonly categoriasBloqueadas: CategoriasBloqueadasService,
     ) { }
+
+    // ── Categorías de Falabella que la tienda no puede usar (solo superadmin) ──
+
+    @Get('falabella/blocked-categories')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({ summary: 'Categorías de Falabella bloqueadas para la tienda' })
+    listBlockedCategories(@Req() req) {
+        return this.categoriasBloqueadas.listar(scopeOf(req).storeId);
+    }
+
+    @Post('falabella/blocked-categories')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({ summary: 'Bloquea a mano una categoría de Falabella para la tienda' })
+    async blockCategory(@Body() dto: BloquearCategoriaDto, @Req() req) {
+        const scope = scopeOf(req);
+        const descrita = await this.syncService.describeFalabellaCategory(scope, dto.categoryId).catch(() => null);
+        return this.categoriasBloqueadas.bloquear(scope.storeId, { categoryId: dto.categoryId, path: descrita?.path ?? dto.path ?? null, reason: 'Bloqueada a mano', createdBy: scope.userId });
+    }
+
+    @Delete('falabella/blocked-categories/:categoryId')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
+    @Roles(UserRole.ADMIN)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({ summary: 'Vuelve a habilitar una categoría de Falabella para la tienda y dice qué productos la habían perdido' })
+    unblockCategory(@Param('categoryId') categoryId: string, @Req() req) {
+        return this.categoriasBloqueadas.habilitar(scopeOf(req).storeId, categoryId);
+    }
 
     // ── Retiro masivo (solo superadmin) ──────────────────────────
 

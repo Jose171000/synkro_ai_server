@@ -1,6 +1,7 @@
 import { fichaSinSku, porSku } from './fichas-sin-sku';
 import { acortarALoPermitido, notaDeLargo } from './largos-de-atributos';
-import { Injectable, BadRequestException, InternalServerErrorException } from '@nestjs/common';
+import { Injectable, BadRequestException, InternalServerErrorException, Optional } from '@nestjs/common';
+import { CategoriasBloqueadasService } from '../categories/categorias-bloqueadas.service';
 import { GenerateListingsDto } from './dto/generate-listings.dto';
 import { MARKETPLACE_PROMPT_RULES } from './marketplace.constants';
 import { VectorSearchService } from '../categories/vector-search.service';
@@ -31,6 +32,7 @@ export class AiService {
     private readonly vision: ProductVisionService,
     private readonly channelAttributes: ChannelAttributesService,
     private readonly falabellaImport: FalabellaCategoryImportService,
+    @Optional() private readonly bloqueadas?: CategoriasBloqueadasService,
   ) {
     this.openai = medirUso(new OpenAI({
       baseURL: 'https://api.deepseek.com',
@@ -53,6 +55,8 @@ export class AiService {
     imageUrls?: string[],
     /** Dueño de la cuenta: permite consultar a sus canales qué exige cada categoría. */
     userId?: string,
+    /** Tienda del producto: no se le asigna una categoría que esa tienda no puede usar. */
+    storeId?: string,
     /** Modo masivo: se estima todo lo que falte (datos obligatorios y medidas) para poder publicar sin revisión. */
     estimar?: boolean,
     /** Producto con variantes: los ejes y sus valores (Color: Beige, Vino…) para que la IA trate el grupo como una sola publicación. */
@@ -160,6 +164,7 @@ export class AiService {
         const creds = dto.userId ? await this.channelAttributes.credencialesDe(dto.userId).catch(() => null) : null;
         const r = await this.elegirCategoriaVerificada('falabella', enriquecido.name, enriquecido.description, categoriesPerMarketplace['falabella'] ?? [], {
           vision,
+          excluir: [...(await this.bloqueadas?.idsDe(dto.storeId) ?? [])],
           preferida: catJson['falabella_category_id'] ? String(catJson['falabella_category_id']) : null,
           buscarMas: creds ? (palabras) => this.channelAttributes.candidatasFalabella(creds, palabras) : undefined,
         });

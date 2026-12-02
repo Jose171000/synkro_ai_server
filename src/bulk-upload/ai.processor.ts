@@ -106,6 +106,7 @@ export class AiProcessor extends WorkerHost {
                 targetMarketplaces,
                 imageUrls: imagenes,
                 userId,
+                storeId,
                 estimar: true,
                 // Quien llega después del primero del grupo usa la categoría ya decidida: no se vuelve a categorizar.
                 ...(turno.rol === 'seguidor' ? { categoriasElegidas: turno.categorias } : {}),

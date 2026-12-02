@@ -186,6 +186,17 @@ export function recortarTexto(texto: string, max: number): string {
  * ¿El rechazo de Falabella significa que la categoría no corresponde al producto? Lo delatan las reglas propias de una
  * categoría que el producto incumple por mucho («el peso debe estar entre 9 kg y 27 kg para esta categoría»).
  */
+/**
+ * Falabella no deja a ESTA cuenta usar la categoría («Provided category is not visible»). No es que no corresponda al producto: otras
+ * tiendas pueden usarla.
+ */
+export function esCategoriaNoHabilitada(mensaje: string | null | undefined): boolean {
+    return /category is not visible|categor[ií]a[^.]{0,40}no (es|est[aá]) visible/i.test(String(mensaje ?? ''));
+}
+
+/** Lo que ve la persona en ese caso: nada de la restricción, solo qué hacer. */
+export const AVISO_CATEGORIA_A_CAMBIAR = 'La categoría de este producto necesita cambiarse: pulsa «Publicar» de nuevo y se elegirá otra.';
+
 export function esCategoriaEquivocada(mensaje: string | null | undefined): boolean {
     const m = String(mensaje ?? '');
     if (!/categor/i.test(m)) return false;

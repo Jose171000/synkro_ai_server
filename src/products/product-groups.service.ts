@@ -171,6 +171,7 @@ export class ProductGroupsService {
             const urls = fotosParaIA(variantes, MAX_IMAGES);
 
             const contenido = await this.ai.generateProductContent({
+                storeId: ambito.storeId,
                 // Sin nombre escrito la IA parte de las fotos, no del código usado mientras tanto.
                 name: faltaba.sinNombre ? '' : String(entrada.name ?? ''),
                 description: entrada.description ?? '',
@@ -229,6 +230,7 @@ export class ProductGroupsService {
         const fotos = fotosParaIA(variantes, MAX_IMAGES);
 
         const contenido = await this.ai.generateProductContent({
+            storeId: ambito.storeId,
             name: grupo.name,
             description: [base.description, base.aiDescription].filter((t, i, todos) => t && todos.indexOf(t) === i).join('\n\n'),
             category: variantes.map((v) => v.category).find(Boolean),

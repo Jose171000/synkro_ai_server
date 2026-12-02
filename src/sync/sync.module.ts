@@ -1,3 +1,4 @@
+import { CategoriasBloqueadasModule } from '../categories/categorias-bloqueadas.module';
 import { COLA_DE_ACTUALIZACION_RIPLEY, RipleyActualizacionService } from './ripley/ripley-actualizacion.service';
 import { RipleyActualizacionProcessor } from './ripley/ripley-actualizacion.processor';
 import { RipleyTurnos } from './ripley/ripley-turnos';
@@ -58,6 +59,7 @@ import { Product } from '../products/entities/product.entity';
         BullModule.registerQueue({ name: COLA_DE_RETIRO }),
         BullModule.registerQueue({ name: COLA_DE_ACTUALIZACION_RIPLEY }),
         NotificationsModule,
+        CategoriasBloqueadasModule,
         StoresModule,
     ],
     controllers: [SyncController],

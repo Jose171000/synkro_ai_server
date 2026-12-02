@@ -494,6 +494,7 @@ export class ProductsService {
             tone: options?.tone || 'professional',
             imageUrls: fotos,
             userId: cuentaDeCanales,
+            storeId: storeId ?? undefined,
             // Regenerar no reabre la categoría de ningún canal: la que ya tiene se mantiene y solo se completan las que faltan.
             categoriasElegidas: categoriasElegidas(product.marketplaceIds as any, product.aiAttributes as any),
             // La ficha HTML es información general: se redacta aunque el producto no apunte a un canal con HTML (si no, quedaba vacía sin avisar).
@@ -564,6 +565,7 @@ export class ProductsService {
         // Step 2: Call DeepSeek (Phase A + Phase B)
         const aiContent = await this.aiService.generateProductContent({
             name: nombreDelCliente,
+            storeId: storeId ?? undefined,
             description: descripcionDelCliente,
             category: dto.category,
             subcategory: dto.subCategory,
