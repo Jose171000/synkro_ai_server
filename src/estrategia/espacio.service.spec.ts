@@ -162,3 +162,35 @@ describe('subir y descargar archivos', () => {
         await expect(servicio.descargar('s1', P, 'xx')).rejects.toThrow('Archivo no encontrado');
     });
 });
+
+describe('colina del proyecto', () => {
+    function conColina(agencia: boolean) {
+        const guardados: any[] = [];
+        let borrados = 0;
+        const colina: any = {
+            find: async () => [{ id: 'h1', label: 'Catálogo', position: 70 }],
+            delete: async () => { borrados += 1; },
+            create: (x: any) => x,
+            save: async (x: any) => { guardados.push(...x); return x; },
+        };
+        const proyectos: any = { findOne: async ({ where }: any) => (where.id === P ? { id: P } : null) };
+        const estrategia: any = { exigirGestionada: async () => undefined, esAgencia: async () => agencia };
+        const documentos: any = { find: async () => [] };
+        const mensajes: any = { find: async () => [] };
+        const servicio = new EspacioService(mensajes, documentos, proyectos, {} as any, estrategia, undefined, undefined, undefined, undefined, undefined, colina);
+        return { servicio, guardados, borrados: () => borrados };
+    }
+
+    it('la agencia reemplaza los puntos; el cliente no', async () => {
+        const agencia = conColina(true);
+        await expect(agencia.servicio.guardarColina('u1', 's1', P, [{ label: 'Catálogo', position: 70 }, { label: 'Canales', position: 20 }])).resolves.toEqual({ puntos: 2 });
+        expect(agencia.borrados()).toBe(1);
+        expect(agencia.guardados).toMatchObject([{ label: 'Catálogo', position: 70, sort: 0 }, { label: 'Canales', position: 20, sort: 1 }]);
+        await expect(conColina(false).servicio.guardarColina('u1', 's1', P, [{ label: 'X', position: 1 }])).rejects.toThrow('Solo el equipo');
+    });
+
+    it('quien ve el proyecto recibe los puntos', async () => {
+        const v = await conColina(false).servicio.ver('u1', 's1', P);
+        expect(v.colina).toEqual([{ id: 'h1', label: 'Catálogo', position: 70 }]);
+    });
+});

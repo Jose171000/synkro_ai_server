@@ -1,4 +1,5 @@
-import { IsOptional, IsString, IsUUID, MaxLength, MinLength } from 'class-validator';
+import { Type } from 'class-transformer';
+import { ArrayMaxSize, IsArray, IsInt, IsOptional, IsString, IsUUID, Max, MaxLength, Min, MinLength, ValidateNested } from 'class-validator';
 
 export class NuevoMensajeDto {
     @IsOptional()
@@ -26,4 +27,24 @@ export class NuevoDocumentoDto {
     @IsString()
     @MaxLength(500)
     url: string;
+}
+
+export class PuntoDeColinaDto {
+    @IsString()
+    @MinLength(1)
+    @MaxLength(60)
+    label: string;
+
+    @IsInt()
+    @Min(0)
+    @Max(100)
+    position: number;
+}
+
+export class ColinaDto {
+    @IsArray()
+    @ArrayMaxSize(6)
+    @ValidateNested({ each: true })
+    @Type(() => PuntoDeColinaDto)
+    puntos: PuntoDeColinaDto[];
 }

@@ -1,4 +1,4 @@
-import { armarHilos, enlaceValido, MAXIMO_DE_ARCHIVO, nombreDeArchivo, textoLimpio, tocaAvisar, validarArchivo } from './espacio';
+import { armarHilos, enlaceValido, limpiarColina, MAXIMO_DE_ARCHIVO, nombreDeArchivo, textoLimpio, tocaAvisar, validarArchivo } from './espacio';
 
 const fila = (id: string, extra: Partial<Parameters<typeof armarHilos>[0][number]> = {}) => ({
     id, parentId: null, title: null, body: id, authorId: 'u1', authorName: 'Ana', authorSide: 'synkro' as const, createdAt: new Date('2026-12-01T10:00:00Z'), ...extra,
@@ -93,5 +93,17 @@ describe('archivos de los documentos', () => {
         const largo = nombreDeArchivo(`${'a'.repeat(300)}.pdf`);
         expect(largo.length).toBe(150);
         expect(largo.endsWith('.pdf')).toBe(true);
+    });
+});
+
+describe('puntos de la colina', () => {
+    it('recorta, redondea y acota la posición de 0 a 100, sin vacíos ni repetidos', () => {
+        expect(limpiarColina([{ label: '  Catálogo  ', position: 72.6 }, { label: 'catálogo', position: 10 }, { label: '', position: 5 }, { label: 'Mapeo', position: -20 }, { label: 'Canales', position: '140' }, { label: 'Raro', position: 'x' }]))
+            .toEqual([{ label: 'Catálogo', position: 73 }, { label: 'Mapeo', position: 0 }, { label: 'Canales', position: 100 }]);
+    });
+
+    it('admite como mucho seis y nada devuelve una lista vacía', () => {
+        expect(limpiarColina(Array.from({ length: 9 }, (_, i) => ({ label: `P${i}`, position: i * 10 })))).toHaveLength(6);
+        expect(limpiarColina(undefined)).toEqual([]);
     });
 });

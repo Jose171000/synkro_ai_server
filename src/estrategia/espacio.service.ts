@@ -9,10 +9,11 @@ import { permisosEfectivos } from '../stores/permissions';
 import { User } from '../users/entities/user.entity';
 import { UserRole } from '../users/user-role';
 import { StrategyDocument } from './entities/strategy-document.entity';
+import { StrategyHillPoint } from './entities/strategy-hill-point.entity';
 import { StrategyPost } from './entities/strategy-post.entity';
 import { StrategyProject } from './entities/strategy-project.entity';
 import { EstrategiaService } from './estrategia.service';
-import { armarHilos, ArchivoNoValido, enlaceValido, MAXIMO_DE_ARCHIVOS, MAXIMO_DE_DOCUMENTOS, MAXIMO_DE_MENSAJES, textoLimpio, tocaAvisar, validarArchivo } from './espacio';
+import { armarHilos, ArchivoNoValido, enlaceValido, MAXIMO_DE_ARCHIVOS, MAXIMO_DE_DOCUMENTOS, MAXIMO_DE_MENSAJES, limpiarColina, textoLimpio, tocaAvisar, validarArchivo } from './espacio';
 import { SolicitudesService } from './solicitudes.service';
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -37,6 +38,7 @@ export class EspacioService {
         @Optional() @InjectRepository(User) private readonly usuarios?: Repository<User>,
         @Optional() private readonly solicitudes?: SolicitudesService,
         @Optional() private readonly mail?: MailService,
+        @Optional() @InjectRepository(StrategyHillPoint) private readonly colina?: Repository<StrategyHillPoint>,
     ) { }
 
     /** Los correos del cliente (con permiso de ver la estrategia) a quienes llega un mensaje del equipo. */
@@ -100,15 +102,28 @@ export class EspacioService {
     async ver(userId: string, storeId: string, projectId: string) {
         await this.proyecto(storeId, projectId);
         const agencia = await this.estrategia.esAgencia(userId, storeId);
-        const [filas, docs] = await Promise.all([
+        const [filas, docs, puntos] = await Promise.all([
             this.mensajes.find({ where: { project: { id: projectId } }, relations: { author: true, parent: true }, order: { createdAt: 'DESC' }, take: MAXIMO_DE_MENSAJES }),
             this.documentos.find({ where: { project: { id: projectId } }, relations: { addedBy: true }, order: { createdAt: 'DESC' }, take: MAXIMO_DE_DOCUMENTOS }),
+            this.colina?.find({ where: { project: { id: projectId } }, order: { sort: 'ASC' } }) ?? [],
         ]);
         return {
             mensajes: armarHilos(filas.map((f) => ({ id: f.id, parentId: f.parent?.id ?? null, title: f.title, body: f.body, authorId: f.author?.id ?? null, authorName: nombreDe(f.author), authorSide: f.side, createdAt: f.createdAt })), userId, agencia),
             documentos: docs.map((d) => ({ id: d.id, title: d.title, url: d.url, archivo: d.fileName ? { nombre: d.fileName, tamano: d.size, tipo: d.mimeType } : null, addedByName: nombreDe(d.addedBy), side: d.side, createdAt: d.createdAt, puedeBorrar: agencia || d.addedBy?.id === userId })),
+            colina: puntos.map((p) => ({ id: p.id, label: p.label, position: p.position })),
             ultimaActividad: [filas[0]?.createdAt, docs[0]?.createdAt].filter((x): x is Date => !!x).sort((a, b) => b.getTime() - a.getTime())[0] ?? null,
         };
+    }
+
+    /** El equipo de Synkro deja los puntos de la colina como quedan en esta lista (se reemplazan los anteriores). */
+    async guardarColina(userId: string, storeId: string, projectId: string, puntos: { label?: unknown; position?: unknown }[]) {
+        const proyecto = await this.proyecto(storeId, projectId);
+        if (!(await this.estrategia.esAgencia(userId, storeId))) throw new ForbiddenException('Solo el equipo de Synkro mueve los puntos de la colina.');
+        if (!this.colina) throw new BadRequestException('La colina no está disponible en este momento.');
+        const limpios = limpiarColina(puntos);
+        await this.colina.delete({ project: { id: projectId } });
+        if (limpios.length) await this.colina.save(limpios.map((p, i) => this.colina!.create({ store: { id: storeId } as Store, project: proyecto, label: p.label, position: p.position, sort: i })));
+        return { puntos: limpios.length };
     }
 
     async escribir(userId: string, storeId: string, projectId: string, dto: { title?: string; body: string; parentId?: string }, permisos?: readonly string[]) {

@@ -9,13 +9,14 @@ import { ReportsController } from '../reports/reports.controller';
 import { EstrategiaController } from '../estrategia/estrategia.controller';
 import { PlanController } from '../estrategia/plan.controller';
 import { SolicitudesController } from '../estrategia/solicitudes.controller';
+import { CheckinsController } from '../estrategia/checkins.controller';
 import { EspacioController } from '../estrategia/espacio.controller';
 import { ReunionesController } from '../reuniones/reuniones.controller';
 import { TareasIaController } from '../tareas-ia/tareas-ia.controller';
 import { STORE_PERMISSION_KEY, STORE_ROLE_KEY, StoreAccessGuard } from './store-access.guard';
 import { esPermiso } from './permissions';
 
-const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController, EspacioController, ReunionesController, TareasIaController];
+const CONTROLADORES = [SyncController, ProductsController, BulkUploadController, FalabellaPrepController, DashboardController, ExportController, ReportsController, EstrategiaController, PlanController, SolicitudesController, EspacioController, CheckinsController, ReunionesController, TareasIaController];
 const VERBOS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH'];
 
 /** Cada ruta de la aplicación que depende de una tienda, con el guard de tienda y su permiso, según Nest. */
@@ -48,8 +49,15 @@ function rutasDeTienda() {
 const TABLA: Record<string, string> = {
     'Estrategia GET /estrategia/tareas': 'estrategia.ver',
     'Plan GET /estrategia/plan': 'estrategia.ver',
+    // Preparar y quitar check-ins exige ser de la agencia; contestar, ser de la agencia o tener solicitudes.crear (se comprueba en el servicio).
+    'Checkins GET /estrategia/checkins/:projectId': 'estrategia.ver',
+    'Checkins POST /estrategia/checkins/:projectId': 'estrategia.ver',
+    'Checkins DELETE /estrategia/checkins/:projectId/:id': 'estrategia.ver',
+    'Checkins POST /estrategia/checkins/:projectId/:id/respuesta': 'estrategia.ver',
     // Escribir exige además ser de la agencia o tener solicitudes.crear (se comprueba en el servicio).
     'Espacio GET /estrategia/espacio/:projectId': 'estrategia.ver',
+    // Solo la agencia mueve la colina (se comprueba en el servicio).
+    'Espacio PUT /estrategia/espacio/:projectId/colina': 'estrategia.ver',
     'Espacio POST /estrategia/espacio/:projectId/mensajes': 'estrategia.ver',
     'Espacio DELETE /estrategia/espacio/:projectId/mensajes/:id': 'estrategia.ver',
     'Espacio POST /estrategia/espacio/:projectId/documentos': 'estrategia.ver',

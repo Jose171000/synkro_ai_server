@@ -88,6 +88,24 @@ export function validarArchivo(contenido: Buffer, original: string): { nombre: s
     return { nombre, mime: tipo.mime };
 }
 
+export const MAXIMO_DE_PUNTOS_DE_COLINA = 6;
+
+/** Los puntos de la colina tal como llegan: etiqueta recortada, posición entera de 0 a 100, sin vacíos ni repetidos, y un tope. */
+export function limpiarColina(puntos: readonly { label?: unknown; position?: unknown }[] | undefined): { label: string; position: number }[] {
+    const vistos = new Set<string>();
+    const limpios: { label: string; position: number }[] = [];
+    for (const p of puntos ?? []) {
+        const label = typeof p?.label === 'string' ? p.label.replace(/\s+/g, ' ').trim().slice(0, 60) : '';
+        const numero = typeof p?.position === 'number' ? p.position : Number(p?.position);
+        if (!label || !Number.isFinite(numero)) continue;
+        const clave = label.toLowerCase();
+        if (vistos.has(clave)) continue;
+        vistos.add(clave);
+        limpios.push({ label, position: Math.min(100, Math.max(0, Math.round(numero))) });
+    }
+    return limpios.slice(0, MAXIMO_DE_PUNTOS_DE_COLINA);
+}
+
 export interface MensajeCrudo {
     id: string;
     parentId: string | null;

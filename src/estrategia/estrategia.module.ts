@@ -24,12 +24,16 @@ import { SolicitudIa } from './solicitud-ia';
 import { ResultadosEnVivo } from './resultados-en-vivo';
 import { StrategyPost } from './entities/strategy-post.entity';
 import { StrategyDocument } from './entities/strategy-document.entity';
+import { StrategyHillPoint } from './entities/strategy-hill-point.entity';
+import { CheckinsController } from './checkins.controller';
+import { CheckinsService } from './checkins.service';
+import { StrategyCheckin, StrategyCheckinAnswer } from './entities/strategy-checkin.entity';
 import { EspacioController } from './espacio.controller';
 import { EspacioService } from './espacio.service';
 
 @Module({
-    imports: [StoresModule, TypeOrmModule.forFeature([StrategyRequest, StrategyTask, StrategyObjective, StrategyProject, StrategyPost, StrategyDocument, Store, StoreAssignment, StoreMember, User, ClientProfile, Meeting, MarketplaceOrder])],
-    controllers: [EstrategiaController, PortafolioController, PlanController, SolicitudesController, BandejaDeSolicitudesController, EspacioController],
-    providers: [EstrategiaService, EspacioService, PlanService, SolicitudesService, PortafolioService, ResultadosEnVivo, ObjetivoIa, SolicitudIa],
+    imports: [StoresModule, TypeOrmModule.forFeature([StrategyRequest, StrategyTask, StrategyObjective, StrategyProject, StrategyPost, StrategyDocument, StrategyCheckin, StrategyCheckinAnswer, StrategyHillPoint, Store, StoreAssignment, StoreMember, User, ClientProfile, Meeting, MarketplaceOrder])],
+    controllers: [EstrategiaController, PortafolioController, PlanController, SolicitudesController, BandejaDeSolicitudesController, EspacioController, CheckinsController],
+    providers: [EstrategiaService, EspacioService, CheckinsService, PlanService, SolicitudesService, PortafolioService, ResultadosEnVivo, ObjetivoIa, SolicitudIa],
 })
 export class EstrategiaModule { }

@@ -1,11 +1,11 @@
-import { Body, Controller, Delete, Get, Param, Post, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
+import { Body, Controller, Delete, Get, Param, Post, Put, Req, Res, UploadedFile, UseGuards, UseInterceptors } from '@nestjs/common';
 import { FileInterceptor } from '@nestjs/platform-express';
 import type { Response } from 'express';
 import { ApiBearerAuth, ApiOperation, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RequireSection, SectionAccessGuard } from '../common/guards/section-access.guard';
 import { RequirePermission, StoreAccessGuard } from '../stores/store-access.guard';
-import { NuevoDocumentoDto, NuevoMensajeDto } from './dto/espacio.dto';
+import { ColinaDto, NuevoDocumentoDto, NuevoMensajeDto } from './dto/espacio.dto';
 import { MAXIMO_DE_ARCHIVO } from './espacio';
 import { EspacioService } from './espacio.service';
 
@@ -23,6 +23,13 @@ export class EspacioController {
     @ApiOperation({ summary: 'Mensajes y documentos de un proyecto' })
     ver(@Param('projectId') projectId: string, @Req() req) {
         return this.espacio.ver(req.user.id, req.store.storeId, projectId);
+    }
+
+    @Put(':projectId/colina')
+    @RequirePermission('estrategia.ver')
+    @ApiOperation({ summary: 'Deja los puntos del gráfico de colina del proyecto (solo la agencia)' })
+    guardarColina(@Param('projectId') projectId: string, @Body() dto: ColinaDto, @Req() req) {
+        return this.espacio.guardarColina(req.user.id, req.store.storeId, projectId, dto.puntos);
     }
 
     @Post(':projectId/mensajes')
