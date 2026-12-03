@@ -47,7 +47,8 @@ export class BillingService {
         ]);
 
         const profileByUser = new Map(profiles.map(p => [p.user.id, p]));
-        const billingByUser = new Map(billings.map(b => [b.client.id, b]));
+        // Las liquidaciones de cuentas eliminadas se conservan sin cliente: no salen en la lista por cliente.
+        const billingByUser = new Map(billings.filter(b => b.client).map(b => [b.client!.id, b]));
 
         // El personal interno (admin/contador) no se factura a sí mismo
         const clients = users.filter(u => u.role !== UserRole.ADMIN && u.role !== UserRole.ACCOUNTANT);

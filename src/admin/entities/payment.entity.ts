@@ -12,9 +12,10 @@ export class Payment {
     @PrimaryGeneratedColumn('uuid')
     id: string;
 
-    @ManyToOne(() => User, { nullable: false })
+    /** Nulo cuando la cuenta se eliminó: el pago se conserva para las finanzas. */
+    @ManyToOne(() => User, { nullable: true })
     @Index()
-    client: User;
+    client: User | null;
 
     /** Tienda (cliente) a la que corresponde el pago, si se registró por tienda. */
     @ManyToOne(() => Store, { nullable: true, onDelete: 'SET NULL' })

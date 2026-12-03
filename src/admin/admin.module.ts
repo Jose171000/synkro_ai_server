@@ -18,6 +18,8 @@ import { StoresModule } from '../stores/stores.module';
 import { Store } from '../stores/entities/store.entity';
 import { SignupsService } from './signups.service';
 import { UploadModule } from '../upload/upload.module';
+import { SyncModule } from '../sync/sync.module';
+import { EliminacionService } from './eliminacion.service';
 
 @Module({
     imports: [
@@ -36,9 +38,10 @@ import { UploadModule } from '../upload/upload.module';
         ReportsModule,
         RedisModule,
         StoresModule,
+        SyncModule,
     ],
     controllers: [AdminController, BillingController],
-    providers: [AdminService, BillingService, SignupsService],
+    providers: [AdminService, BillingService, SignupsService, EliminacionService],
     exports: [AdminService, BillingService, SignupsService, TypeOrmModule],
 })
 export class AdminModule { }

@@ -11,6 +11,7 @@ import { Store } from './entities/store.entity';
 import { StoreInvitation } from './entities/store-invitation.entity';
 import { STORE_ROLE_RANK, StoreMember, StoreRole } from './entities/store-member.entity';
 import { eliminarTienda, ResumenDeBorrado } from './store-removal';
+import { borrarDatosSueltosDeTienda, permitirCrearTienda, personasSinOtraTienda } from './limpieza-de-cuenta';
 import { traspasarTienda, ResumenDeTraspaso } from './store-transfer';
 import { StoreManagementLog } from './entities/store-management-log.entity';
 import { NOMBRE_DE_ROL_DE_FABRICA, NOMBRE_DEL_RESPONSABLE, Permiso, PERMISOS, PERMISOS_DEL_RESPONSABLE, permisosDeRol, permisosEfectivos } from './permissions';
@@ -179,7 +180,14 @@ export class StoresService {
         if (!tienda) throw new NotFoundException('Tienda no encontrada');
         // Las fotos de sus productos se borran de Cloudinary después, salvo las de productos que siguen en algún canal.
         const fotos = this.limpiezaDeFotos ? await fotosBorrables(this.stores.manager, [{ columna: 'storeId', valor: storeId }]).catch(() => [] as string[]) : [];
-        const resumen = await this.stores.manager.transaction(manager => eliminarTienda(manager, storeId));
+        // Las personas no se eliminan: quien se quede sin ninguna tienda podrá crear la suya al entrar.
+        const resumen = await this.stores.manager.transaction(async (manager) => {
+            const sinTienda = await personasSinOtraTienda(manager, [storeId]);
+            await borrarDatosSueltosDeTienda(manager, storeId);
+            const hecho = await eliminarTienda(manager, storeId);
+            await permitirCrearTienda(manager, sinTienda.map((p) => p.id));
+            return hecho;
+        });
         if (fotos.length) void this.limpiezaDeFotos!.borrar(fotos).catch(() => undefined);
         return {
             message: `Tienda «${tienda.name}» eliminada: ${resumen.productos} productos, ${resumen.pedidos} ventas y ${resumen.canales} canales.`,

@@ -1,4 +1,4 @@
-import { BadRequestException, Body, Controller, Delete, Get, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { BadRequestException, Body, Controller, Delete, Get, Param, ParseUUIDPipe, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiOperation, ApiQuery, ApiTags } from '@nestjs/swagger';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -12,6 +12,7 @@ import { CreatePaymentDto } from './dto/create-payment.dto';
 import { CreateClientDto } from './dto/create-client.dto';
 import { UpdateAccessDto, ResetClientPasswordDto, UpdateRoleDto, CambiarCorreoDto } from './dto/update-access.dto';
 import { SignupsService } from './signups.service';
+import { EliminacionService } from './eliminacion.service';
 import { Inject } from '@nestjs/common';
 import type Redis from 'ioredis';
 import { REDIS_CLIENT } from '../redis/redis.constants';
@@ -29,6 +30,7 @@ export class AdminController {
         private readonly adminService: AdminService,
         private readonly reportsService: ReportsService,
         private readonly signups: SignupsService,
+        private readonly eliminacion: EliminacionService,
         @Inject(REDIS_CLIENT) private readonly redis: Redis,
     ) { }
 
@@ -117,13 +119,38 @@ export class AdminController {
         return this.adminService.resetClientPassword(id, dto.newPassword);
     }
 
+    @Get('clients/:id/deletion-preview')
+    @ApiOperation({ summary: 'Qué se eliminaría con esta cuenta: tiendas, publicaciones por canal y quién quedaría sin tienda' })
+    previewClientDeletion(@Param('id', ParseUUIDPipe) id: string, @Req() req) {
+        return this.eliminacion.vistaPrevia({ userId: id }, req.user.id);
+    }
+
+    @Post('clients/:id/retire-listings')
+    @ApiOperation({ summary: 'Retira de los canales las publicaciones de las tiendas de esta cuenta (previo a eliminarla)' })
+    retireClientListings(@Param('id', ParseUUIDPipe) id: string, @Body() body: { includeImported?: boolean }, @Req() req) {
+        return this.eliminacion.retirar({ userId: id }, req.user.id, body?.includeImported === true);
+    }
+
     @Delete('clients/:id')
     @ApiOperation({
-        summary: 'Elimina una cuenta y todos sus datos',
-        description: 'Borra productos, publicaciones, conexiones, pagos y perfil. No permite borrarse a uno mismo ni al último administrador.',
+        summary: 'Elimina una cuenta y sus tiendas',
+        description: 'Borra productos, canales, ventas, fotos y datos de la persona; sus pagos se conservan sin cuenta. Pide haber retirado las publicaciones, salvo «keepListings=true». No permite borrarse a uno mismo ni al último administrador.',
     })
-    deleteClient(@Param('id') id: string, @Req() req) {
+    async deleteClient(@Param('id', ParseUUIDPipe) id: string, @Query('keepListings') keepListings: string, @Req() req) {
+        await this.eliminacion.exigirQueSePuedaEliminar({ userId: id }, req.user.id, keepListings === 'true');
         return this.adminService.deleteClient(id, req.user.id);
+    }
+
+    @Get('stores/:id/deletion-preview')
+    @ApiOperation({ summary: 'Qué se eliminaría con esta tienda' })
+    previewStoreDeletion(@Param('id', ParseUUIDPipe) id: string, @Req() req) {
+        return this.eliminacion.vistaPrevia({ storeId: id }, req.user.id);
+    }
+
+    @Post('stores/:id/retire-listings')
+    @ApiOperation({ summary: 'Retira de los canales las publicaciones de la tienda (previo a eliminarla)' })
+    retireStoreListings(@Param('id', ParseUUIDPipe) id: string, @Body() body: { includeImported?: boolean }, @Req() req) {
+        return this.eliminacion.retirar({ storeId: id }, req.user.id, body?.includeImported === true);
     }
 
     @Delete('stores/:id')
@@ -131,7 +158,8 @@ export class AdminController {
         summary: 'Elimina una tienda con todo lo suyo',
         description: 'Borra sus ventas, productos (con sus publicaciones), canales conectados, miembros e invitaciones. Los pagos registrados se conservan sin tienda. No se puede deshacer.',
     })
-    deleteStore(@Param('id') id: string) {
+    async deleteStore(@Param('id', ParseUUIDPipe) id: string, @Query('keepListings') keepListings: string, @Req() req) {
+        await this.eliminacion.exigirQueSePuedaEliminar({ storeId: id }, req.user.id, keepListings === 'true');
         return this.adminService.deleteStore(id);
     }
 

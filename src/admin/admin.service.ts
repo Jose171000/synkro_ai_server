@@ -14,7 +14,6 @@ import { ListingLink } from '../sync/entities/listing-link.entity';
 import { MarketplaceConnection } from '../sync/entities/marketplace-connection.entity';
 import { ClientProfile } from './entities/client-profile.entity';
 import { Payment } from './entities/payment.entity';
-import { MonthlyBilling } from './entities/monthly-billing.entity';
 import { ProductGroup } from '../products/entities/product-group.entity';
 import { MarketplaceFeed } from '../sync/falabella/entities/marketplace-feed.entity';
 import { UpdateClientProfileDto } from './dto/update-client-profile.dto';
@@ -22,6 +21,7 @@ import { CreatePaymentDto } from './dto/create-payment.dto';
 import { Store } from '../stores/entities/store.entity';
 import { StoresService } from '../stores/stores.service';
 import { eliminarTienda } from '../stores/store-removal';
+import { borrarDatosSueltosDeTienda, borrarDatosSueltosDeUsuario, pasarAlDuenoDeCadaTienda, permitirCrearTienda, personasSinOtraTienda } from '../stores/limpieza-de-cuenta';
 import { MailService } from '../mail/mail.service';
 
 @Injectable()
@@ -319,15 +319,28 @@ export class AdminService implements OnModuleInit {
             // Las tiendas de las que es dueño se van con él, junto con sus ventas, productos y canales
             // (los miembros de otras tiendas solo pierden su acceso).
             const propias = await manager.find(Store, { where: { owner: { id: userId } } });
-            // Las fotos de sus productos se borran de Cloudinary después (salvo las de productos que siguen en algún canal).
+            // Las fotos de sus productos se borran de Cloudinary después (salvo las de productos que siguen en algún canal). Solo
+            // las de sus tiendas y las suyas sin tienda: lo que creó en tiendas ajenas se queda, con sus fotos.
             if (this.limpiezaDeFotos) {
-                fotos = await fotosBorrables(manager, [{ columna: 'ownerId', valor: userId }, ...propias.map((t) => ({ columna: 'storeId' as const, valor: t.id }))]).catch(() => [] as string[]);
+                const sueltas: { url: string }[] = await manager.query(
+                    `SELECT DISTINCT i.url AS url FROM product_images i JOIN products p ON p.id = i."productId"
+                      WHERE p."ownerId" = $1 AND p."storeId" IS NULL
+                        AND NOT EXISTS (SELECT 1 FROM listing_links l WHERE l."productId" = p.id AND l."syncStatus" <> 'removed')`, [userId]);
+                const deSusTiendas = await fotosBorrables(manager, propias.map((t) => ({ columna: 'storeId' as const, valor: t.id }))).catch(() => [] as string[]);
+                fotos = [...deSusTiendas, ...(sueltas ?? []).map((f) => f.url)];
             }
-            for (const tienda of propias) await eliminarTienda(manager, tienda.id);
+            // Sus miembros no se eliminan: quien se quede sin tienda podrá crear la suya al entrar.
+            const sinTienda = await personasSinOtraTienda(manager, propias.map((t) => t.id), userId);
+            for (const tienda of propias) {
+                await borrarDatosSueltosDeTienda(manager, tienda.id);
+                await eliminarTienda(manager, tienda.id);
+            }
+            await permitirCrearTienda(manager, sinTienda.map((p) => p.id));
+            // Lo que creó en tiendas de otros pasa al dueño de cada una; sus pagos se conservan sin cuenta.
+            await pasarAlDuenoDeCadaTienda(manager, userId);
+            await borrarDatosSueltosDeUsuario(manager, userId);
 
             // Primero lo que referencia al usuario sin borrado en cascada
-            await manager.delete(Payment, { client: { id: userId } });
-            await manager.delete(MonthlyBilling, { client: { id: userId } });
             await manager.delete(MarketplaceFeed, { owner: { id: userId } });
             await manager.delete(MarketplaceOrder, { owner: { id: userId } });
             await manager.delete(MarketplaceConnection, { owner: { id: userId } });
@@ -341,7 +354,7 @@ export class AdminService implements OnModuleInit {
 
         if (fotos.length) void this.limpiezaDeFotos!.borrar(fotos).catch(() => undefined);
 
-        return { message: `Cuenta de ${user.email} eliminada junto con todos sus datos.` };
+        return { message: `Cuenta de ${user.email} eliminada. Sus pagos se conservan sin cuenta.` };
     }
 
     /** Elimina una tienda con todo lo suyo: ventas, productos, canales, miembros. Solo superadmins. */
@@ -416,10 +429,11 @@ export class AdminService implements OnModuleInit {
                 .getRawOne(),
         ]);
 
-        // MRR: por cada cliente, su último pago recurrente mensualizado
+        // MRR: por cada cliente, su último pago recurrente mensualizado (los de cuentas eliminadas ya no se repiten)
         const recurring = await this.paymentRepository.createQueryBuilder('p')
             .distinctOn(['COALESCE("p"."storeId", "p"."clientId")'])
             .where(`"p"."type" = 'recurrente'`)
+            .andWhere('"p"."clientId" IS NOT NULL')
             .orderBy('COALESCE("p"."storeId", "p"."clientId")')
             .addOrderBy('"p"."paidAt"', 'DESC')
             .getMany();

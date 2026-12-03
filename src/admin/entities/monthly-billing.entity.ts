@@ -13,9 +13,10 @@ export class MonthlyBilling {
     @PrimaryGeneratedColumn('uuid')
     id: string;
 
-    @ManyToOne(() => User, { nullable: false })
+    /** Nulo cuando la cuenta se eliminó: la liquidación se conserva. */
+    @ManyToOne(() => User, { nullable: true })
     @Index()
-    client: User;
+    client: User | null;
 
     /** Periodo liquidado en formato YYYY-MM. */
     @Column({ type: 'varchar', length: 7 })
