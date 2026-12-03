@@ -51,6 +51,39 @@ const producto = () => ({
     marketplaceIds: {}, aiAttributes: { brand: 'Marca Inventada' },
 });
 
+describe('colores de variante que Falabella no tiene en su lista', () => {
+    const talla = (id: string, extra: any = {}): any => ({
+        ...producto(), id, packageWidth: 1, packageLength: 1, packageHeight: 1, packageWeight: 1,
+        marketplaceIds: { falabella_category_id: '2804' }, variantValues: { Color: 'Camel', Talla: 'S' },
+        aiAttributes: { brand: 'GENERICO', descriptionHtml: '<div>f</div>', color: 'Camel', ColorBasico: 'Camel', _categoriaVerificada: '2804', ...extra },
+    });
+    const preparar = (p: any) => {
+        const h = construir(p);
+        const campos = [{ name: 'ColorBasico', label: 'Color básico', options: ['Beige', 'Negro'] }];
+        const falabella: any = (h.service as any).falabella;
+        falabella.getCategoryAttributes.mockResolvedValue(campos);
+        h.ai.sugerirOpcionesDeLista = jest.fn(async () => [{ valor: 'Camel', opcion: 'Beige', motivo: '', origen: 'ia' }]);
+        return h;
+    };
+
+    it('la IA elige la opción y queda como ajuste solo de Falabella; el color escrito no cambia', async () => {
+        const { service, guardados, ai } = preparar(talla('p1'));
+        await service.preparar({ userId: 'u', storeId: 's' }, 'p1');
+        const attrs = guardados[0].aiAttributes;
+        expect(attrs._ajustes).toEqual({ falabella: { 'color@color basico': { camel: 'Beige' } } });
+        expect(attrs.color).toBe('Camel');
+        await service.preparar({ userId: 'u', storeId: 's' }, 'p1');
+        expect(ai.sugerirOpcionesDeLista).toHaveBeenCalledTimes(1);
+    });
+
+    it('un ajuste que ya confirmó una persona manda: no se consulta a la IA', async () => {
+        const { service, guardados, ai } = preparar(talla('p1', { _ajustes: { falabella: { 'color@color basico': { camel: 'Negro' } } } }));
+        await service.preparar({ userId: 'u', storeId: 's' }, 'p1');
+        expect(ai.sugerirOpcionesDeLista).not.toHaveBeenCalled();
+        expect(guardados[0].aiAttributes._ajustes.falabella['color@color basico'].camel).toBe('Negro');
+    });
+});
+
 describe('dejar un producto listo para Falabella con un paso', () => {
     const publicado = (): any => ({ ...producto(), aiAttributes: { brand: 'GENERICO', descriptionHtml: '<div>vieja</div>' }, marketplaceIds: { falabella_category_id: '2804' }, packageWidth: 1, packageLength: 1, packageHeight: 1, packageWeight: 1 });
 

@@ -1,6 +1,8 @@
 import { CategoriasBloqueadasService, CLAVE_CATEGORIA_RETIRADA } from '../categories/categorias-bloqueadas.service';
 import { ListingLink } from '../sync/entities/listing-link.entity';
-import { valorConAjuste } from '../products/ajustes-de-canal';
+import { claveDeAjusteEspecifico, claveDeValor, guardarAjustes, opcionDeLaLista, unirAjustes, valorConAjuste } from '../products/ajustes-de-canal';
+import { claseDeEje } from '../products/compatibilidad-variantes';
+import { atributosConVariante } from '../products/titulos-de-variante';
 import { mencionaOtroCanal } from './otro-canal';
 import { opcionCercana } from '../common/opcion-cercana';
 import { Injectable, Logger, OnModuleInit, Optional } from '@nestjs/common';
@@ -370,6 +372,10 @@ export class FalabellaAutoPrepService implements OnModuleInit {
             }).catch(() => null);
         }
 
+        // ── Colores de la variante que Falabella no tiene en su lista ──
+        const atributosCategoria = categoryId ? await this.falabella.getCategoryAttributes(creds, categoryId).catch(() => []) : [];
+        attrs = await this.ajustarColores(product, attrs, familia, atributosCategoria, nombre);
+
         product.marketplaceIds = ids as any;
         // Una marca que acabó siendo GENERICO ya no es algo que la IA haya aportado.
         const sinMarcaGenerica = normalizar(String(attrs.brand ?? '')) === 'generico' ? marcasIA.filter((c) => c !== 'brand') : marcasIA;
@@ -377,7 +383,6 @@ export class FalabellaAutoPrepService implements OnModuleInit {
         await this.products.save(product);
 
         // ── ¿Ya puede salir? Con las mismas reglas de la publicación real ──
-        const atributosCategoria = categoryId ? await this.falabella.getCategoryAttributes(creds, categoryId).catch(() => []) : [];
         const validacion = this.sync.toFalabellaInput(product, 'active', atributosCategoria);
         const path = categoryId
             ? (await this.falabella.getCategories(creds).catch((): { id: string; path: string }[] => [])).find((c) => c.id === String(categoryId))?.path ?? `Categoría ${categoryId}`
@@ -403,6 +408,48 @@ export class FalabellaAutoPrepService implements OnModuleInit {
             ...(descripcionFallida ? { descriptionFailed: true } : {}),
             attributes: { filled: llenos, total: totalAtributos },
         };
+    }
+
+    /** Lo que la IA ya decidió para un color de un grupo: sus tallas se preparan a la vez y todas deben salir con lo mismo. */
+    private readonly coloresDecididos = new Map<string, Promise<string | null>>();
+
+    /**
+     * Un color de variante que no está en una lista de Falabella («Camel» en «Color básico»): la IA elige la opción de ESA lista,
+     * una vez por color, y queda como ajuste SOLO de Falabella. El color escrito no cambia en Synkro ni en los demás canales.
+     * Un ajuste que ya confirmó una persona (o que ya tiene otra talla del grupo) manda.
+     */
+    private async ajustarColores(product: any, attrs: Record<string, any>, familia: any[], campos: any[], nombre: string): Promise<Record<string, any>> {
+        if (!product.variantValues) return attrs;
+        let salida = attrs;
+        for (const campo of campos ?? []) {
+            const atributo: string = campo.label || campo.name;
+            if (!campo.options?.length || claseDeEje(atributo) !== 'color') continue;
+            const bruto = this.sync.buscarAtributo(atributosConVariante(salida, product.variantValues), campo.name);
+            const valor = String(bruto ?? '').trim();
+            if (!valor) continue;
+            if (valorConAjuste({ canal: 'falabella', atributos: salida, atributo, valor, opciones: campo.options, automatico: (x, o) => opcionCercana(x.trim(), o) }) !== undefined) continue;
+
+            const clase = claveDeAjusteEspecifico('color', atributo);
+            const delGrupo = unirAjustes(familia.map((p) => p.aiAttributes), 'falabella')[clase]?.[claveDeValor(valor)];
+            let opcion = opcionDeLaLista(delGrupo, campo.options);
+            if (!opcion) {
+                const clave = [(familia[0] as any)?.group?.id ?? product.id, clase, claveDeValor(valor), campo.options.join('|')].join('#');
+                let decision = this.coloresDecididos.get(clave);
+                if (!decision) {
+                    if (this.coloresDecididos.size >= 500) this.coloresDecididos.clear();
+                    decision = Promise.resolve(this.ai.sugerirOpcionesDeLista({
+                        canal: 'Falabella', producto: nombre, dato: atributo.replace(/\s*variant$/i, '').trim(), opciones: campo.options,
+                        valores: [{ valor, imagen: product.images?.find((i: any) => i.url)?.url ?? null }],
+                    })).then((r) => r?.[0]?.opcion ?? null).catch(() => null);
+                    this.coloresDecididos.set(clave, decision);
+                }
+                opcion = await decision;
+                // Sin respuesta no se recuerda nada: la próxima preparación vuelve a preguntar.
+                if (!opcion) this.coloresDecididos.delete(clave);
+            }
+            if (opcion) salida = guardarAjustes(salida, 'falabella', [{ clase, valor, opcion }]);
+        }
+        return salida;
     }
 
     onModuleInit() {
