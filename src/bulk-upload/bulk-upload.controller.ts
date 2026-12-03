@@ -11,7 +11,7 @@ import { InjectQueue } from '@nestjs/bullmq';
 import { Queue } from 'bullmq';
 import type { Response } from 'express';
 import { leerPrimeraHoja, escribirHoja } from '../common/excel/excel';
-import { COLUMNAS, MAX_FOTOS, claveDeRuta, esJpg, esUrl, esUrlSinExtension, fotosDeCarpeta, leerFecha, leerPrecio, leerStock, partirLista } from './bulk-products';
+import { COLUMNAS, MAX_FOTOS, claveDeRuta, esJpg, esUrl, esUrlSinExtension, fotosDeCarpeta, leerFecha, leerPrecio, leerStock, partirLista, nombrarFilas } from './bulk-products';
 import * as AdmZip from 'adm-zip';
 import { randomUUID } from 'crypto';
 import { JwtAuthGuard } from '../common/guards/jwt-auth.guard';
@@ -320,7 +320,13 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
             // completo o no se crea: si una de sus filas tiene un error, el grupo entero queda fuera con el motivo.
             const sueltas = validas.filter((f) => !grupoDe(f.i));
             const armado = armarGrupos(validas.filter((f) => grupoDe(f.i)));
-            const descartar = (filas: number[], motivo: string) => { for (const i of filas) if (!filasRechazadas.has(i)) rechazar(i, motivo); };
+            // Un motivo que vale para varias filas se dice UNA vez, con las filas juntas (un producto con 42 variantes no repite 42 avisos).
+            const descartar = (filas: number[], motivo: string) => {
+                const nuevas = filas.filter((i) => !filasRechazadas.has(i));
+                if (!nuevas.length) return;
+                rechazos.push(`${nombrarFilas(nuevas.map((i) => i + 2))}: ${motivo}`);
+                for (const i of nuevas) filasRechazadas.add(i);
+            };
             for (const e of armado.errores) descartar(e.filas, e.motivo);
             const filasDelGrupo = (codigo: string) => filasCrudas.filter((f) => grupoDe(f.i) === codigo.toLowerCase()).map((f) => f.i);
             const skusEscritos = new Set(skusDelExcel.map((s) => s.trim().toLowerCase()).filter(Boolean));
@@ -330,7 +336,7 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
                 const caidas = filas.filter((i) => filasRechazadas.has(i));
                 const codigo = g.codigo.toLowerCase();
                 let motivo = '';
-                if (caidas.length) motivo = `el producto con variantes ${g.codigo} no se creó porque ${caidas.length === 1 ? 'la fila' : 'las filas'} ${caidas.map((i) => i + 2).join(', ')} ${caidas.length === 1 ? 'tiene' : 'tienen'} un error (se crea completo o no se crea)`;
+                if (caidas.length) motivo = `el producto con variantes ${g.codigo} no se creó porque hay un error en ${nombrarFilas(caidas.map((i) => i + 2)).replace('Fila', 'la fila').replace('la filas', 'las filas')} (se crea completo o no se crea)`;
                 else if (!storeId) motivo = `el producto con variantes ${g.codigo} necesita una tienda activa`;
                 else if (skusEscritos.has(codigo)) motivo = `el sku_padre ${g.codigo} es también el SKU de una fila del Excel: el código del grupo debe ser distinto de los SKU de las variantes`;
                 else if (enCola.has(codigo)) motivo = `el sku_padre ${g.codigo} está en una carga que todavía se está procesando`;
@@ -385,7 +391,15 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
                 const malas = g.filas.map((f, k) => ({ f, r: resultados[k] })).filter(({ r }) => r.status === 'rejected' && !(r.reason instanceof SinFotos));
                 const respaldo = resultados.find((r) => r.status === 'fulfilled') as PromiseFulfilledResult<string[]> | undefined;
                 let motivo = '';
-                if (malas.length) motivo = `el producto con variantes ${g.codigo} no se creó: ${malas.map(({ f, r }) => `fila ${f.i + 2} (${f.sku}) ${(r as PromiseRejectedResult).reason?.message ?? 'foto inválida'}`).join('; ')}`;
+                if (malas.length) {
+                    // El mismo problema en varias filas (una foto compartida por todas las tallas) se nombra una sola vez.
+                    const porMotivo = new Map<string, number[]>();
+                    for (const { f, r } of malas) {
+                        const texto = String((r as PromiseRejectedResult).reason?.message ?? 'foto inválida').replace(/.$/, '');
+                        porMotivo.set(texto, [...(porMotivo.get(texto) ?? []), f.i + 2]);
+                    }
+                    motivo = `el producto con variantes ${g.codigo} no se creó (se crea completo o no se crea). ${[...porMotivo].map(([texto, filas]) => `En ${nombrarFilas(filas).replace('Fila', 'la fila').replace('la filas', 'las filas')}: ${texto}`).join('. ')}.`;
+                }
                 else if (!respaldo) motivo = `el producto con variantes ${g.codigo} no tiene fotos: escríbelas en la columna fotos (basta en la primera fila) o ponlas en el ZIP con el SKU de la variante en el nombre`;
                 if (motivo) { descartar(g.filas.map((f) => f.i), motivo); continue; }
                 gruposListos.push({ grupo: g, urls: resultados.map((r) => (r.status === 'fulfilled' ? r.value : respaldo!.value)) });

@@ -48,6 +48,20 @@ export function esUrl(ruta: string): boolean {
     return /^https?:\/\//i.test(ruta.trim());
 }
 
+/** «Fila 5», «Filas 35 a 76», «Filas 35, 38 y 40 a 42»: las filas del Excel de un mismo aviso, juntando las seguidas. */
+export function nombrarFilas(numeros: number[]): string {
+    const orden = [...new Set(numeros)].sort((a, b) => a - b);
+    const tramos: [number, number][] = [];
+    for (const n of orden) {
+        const ultimo = tramos[tramos.length - 1];
+        if (ultimo && n === ultimo[1] + 1) ultimo[1] = n;
+        else tramos.push([n, n]);
+    }
+    const textos = tramos.flatMap(([a, b]) => (a === b ? [`${a}`] : b === a + 1 ? [`${a}`, `${b}`] : [`${a} a ${b}`]));
+    const lista = textos.length > 1 ? `${textos.slice(0, -1).join(', ')} y ${textos[textos.length - 1]}` : textos[0] ?? '';
+    return `${orden.length === 1 ? 'Fila' : 'Filas'} ${lista}`;
+}
+
 /** Ruta normalizada para buscar dentro del ZIP: sin «./», con «/» y en minúsculas. */
 export function claveDeRuta(ruta: string): string {
     return String(ruta).replace(/\\/g, '/').replace(/^\.\//, '').replace(/^\/+/, '').trim().toLowerCase();

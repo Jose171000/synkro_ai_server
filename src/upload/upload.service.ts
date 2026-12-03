@@ -109,7 +109,9 @@ export class UploadService {
     // ─────────────────────────────────────────────────────────────
     // Private: Validation helpers
     // ─────────────────────────────────────────────────────────────
-    private validateBuffer(buffer: Buffer, mimetype: string, name: string): void {
+    private validateBuffer(buffer: Buffer, mimetype: string, ruta: string): void {
+        // En los avisos basta el nombre del archivo: un enlace entero no se puede leer.
+        const name = String(ruta).split(/[?#]/)[0].split(/[\/]/).filter(Boolean).pop() || ruta;
         if (!ALLOWED_MIMES.includes(mimetype.toLowerCase())) {
             throw new BadRequestException(
                 `Formato no permitido para "${name}": ${mimetype}. Solo se aceptan imágenes JPG/JPEG.`
@@ -127,8 +129,7 @@ export class UploadService {
             if (!info.width || !info.height) return;
             if (info.width > MAX_DIMENSION || info.height > MAX_DIMENSION) {
                 throw new BadRequestException(
-                    `"${name}" excede las dimensiones máximas permitidas (${MAX_DIMENSION}x${MAX_DIMENSION}px). ` +
-                    `Dimensiones detectadas: ${info.width}x${info.height}px.`
+                    `La foto "${name}" mide ${info.width}x${info.height} px y excede las dimensiones máximas permitidas (${MAX_DIMENSION}x${MAX_DIMENSION} px).`
                 );
             }
         } catch (err) {
