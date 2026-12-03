@@ -111,7 +111,7 @@ export class UploadService {
     // ─────────────────────────────────────────────────────────────
     private validateBuffer(buffer: Buffer, mimetype: string, ruta: string): void {
         // En los avisos basta el nombre del archivo: un enlace entero no se puede leer.
-        const name = String(ruta).split(/[?#]/)[0].split(/[\/]/).filter(Boolean).pop() || ruta;
+        const name = String(ruta).split(/[?#]/)[0].split(/[\\/]/).filter(Boolean).pop() || ruta;
         if (!ALLOWED_MIMES.includes(mimetype.toLowerCase())) {
             throw new BadRequestException(
                 `Formato no permitido para "${name}": ${mimetype}. Solo se aceptan imágenes JPG/JPEG.`

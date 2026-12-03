@@ -395,7 +395,7 @@ fotos: rutas dentro del ZIP o direcciones web, separadas por coma. Si va vacía,
                     // El mismo problema en varias filas (una foto compartida por todas las tallas) se nombra una sola vez.
                     const porMotivo = new Map<string, number[]>();
                     for (const { f, r } of malas) {
-                        const texto = String((r as PromiseRejectedResult).reason?.message ?? 'foto inválida').replace(/.$/, '');
+                        const texto = String((r as PromiseRejectedResult).reason?.message ?? 'foto inválida').replace(/\.$/, '');
                         porMotivo.set(texto, [...(porMotivo.get(texto) ?? []), f.i + 2]);
                     }
                     motivo = `el producto con variantes ${g.codigo} no se creó (se crea completo o no se crea). ${[...porMotivo].map(([texto, filas]) => `En ${nombrarFilas(filas).replace('Fila', 'la fila').replace('la filas', 'las filas')}: ${texto}`).join('. ')}.`;
