@@ -1018,7 +1018,7 @@ describe('contenido al importar de WooCommerce', () => {
         const r = await service.importListings(SCOPE, 'woocommerce', undefined);
 
         expect(r.contenido).toMatchObject({ conDescripcion: 1, conMarca: 1, productosCompletados: 1 });
-        expect(productos[0]).toMatchObject({ name: 'Mío', price: 100, stock: 20, aiAttributes: { brand: 'La mía', descriptionHtml: '<p>De pared</p>', Material: 'Metal' } });
+        expect(productos[0]).toMatchObject({ name: 'Mío', price: 100, stock: 20, aiDescription: 'De pared', aiAttributes: { brand: 'La mía', Material: 'Metal' } });
     });
 
     it('«solo completar» no crea productos ni toca los enlaces', async () => {
@@ -1032,7 +1032,7 @@ describe('contenido al importar de WooCommerce', () => {
         expect(r).toMatchObject({ enlazadas: 0, contenido: { productosCompletados: 1 } });
         expect(productos).toHaveLength(1);
         expect(enlaces).toHaveLength(0);
-        expect(productos[0].aiAttributes.descriptionHtml).toBe('<p>De pared</p>');
+        expect(productos[0].aiDescription).toBe('De pared');
     });
 });
 

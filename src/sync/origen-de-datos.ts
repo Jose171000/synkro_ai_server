@@ -1,4 +1,5 @@
 import { claveDeAtributo } from './falabella/falabella-fields';
+import { textoDeImportacion } from './contenido-importado';
 
 /**
  * De dónde viene cada dato de la ficha de un producto, para mostrarlo con una etiqueta:
@@ -47,7 +48,8 @@ export function origenesGenerales(
     };
 
     decide('aiTitle', producto.aiTitle, false);
-    decide('aiDescription', producto.aiDescription, importados.some((i) => lleno(i?.description) && norm(i.description) === norm(producto.aiDescription)));
+    decide('aiDescription', producto.aiDescription, importados.some((i) => (lleno(i?.description) && norm(i.description) === norm(producto.aiDescription))
+        || (lleno(textoDeImportacion(i ?? {})) && norm(textoDeImportacion(i ?? {})) === norm(producto.aiDescription))));
     decide('descriptionHtml', a.descriptionHtml, importados.some((i) => lleno(i?.description) && norm(i.description) === norm(a.descriptionHtml)));
     decide('brand', a.brand, importados.some((i) => lleno(i?.brand) && norm(i.brand) === norm(a.brand)));
     return salida;

@@ -1,6 +1,7 @@
 import { FalabellaProduct } from './falabella/falabella-api.service';
 import { ATRIBUTOS_DE_SISTEMA, claveDeAtributo } from './falabella/falabella-fields';
 import { MedidasDeCanal, medidasDe } from './medidas-de-canal';
+import { descripcionEnTextoPlano } from './meli/descripcion-meli';
 
 /**
  * Lo que un canal ya tiene de un producto al importarlo y cómo se guarda en Synkro. La regla es la misma para TODOS los canales:
@@ -57,6 +58,20 @@ export function contenidoDeItemMeli(item: any, descripcion?: string | null): Con
     return { name: texto(item?.title), description: texto(descripcion), brand: atributos.BRAND ?? '', atributos, ...conMedidas(medidas) };
 }
 
+/**
+ * Las tiendas web (WooCommerce, Shopify) y Ripley: su descripción va al campo de TEXTO, que es lo que sirve para publicar en
+ * cualquier canal. La ficha HTML se deja libre para generarla de nuevo para los canales que la aceptan.
+ */
+const DESCRIPCION_COMO_TEXTO: CanalDeImportacion[] = ['woocommerce', 'shopify', 'ripley', 'yavendio'];
+
+/** La descripción de un canal (y su descripción corta, si trae otra) en texto plano. */
+export function textoDeImportacion(c: { description?: string | null; shortDescription?: string | null }): string {
+    const partes = [c.description, c.shortDescription]
+        .map((h) => descripcionEnTextoPlano(h).replace(/&#(\d+);/g, (_, n) => String.fromCodePoint(Number(n))))
+        .filter(Boolean);
+    return [...new Set(partes)].join('\n\n');
+}
+
 /** ¿La ficha trae algo que importar? Sirve para contar, en la vista previa, qué se traería. */
 export function resumenDeContenido(c: ContenidoDeCanal) {
     return { descripcion: !!c.description, marca: !!c.brand, atributos: Object.keys(c.atributos).length, medidas: !!c.medidas };
@@ -99,7 +114,17 @@ export function aplicarContenidoImportado(
         cambio = true;
     }
 
-    if (c.description) {
+    if (DESCRIPCION_COMO_TEXTO.includes(canal)) {
+        // Una versión anterior dejaba la descripción de la tienda en la ficha HTML: si sigue tal cual, se libera.
+        const copia = String(importado[canal]?.description ?? '').trim();
+        const deOtro = Object.entries(importado).some(([k, i]: [string, any]) => !DESCRIPCION_COMO_TEXTO.includes(k as CanalDeImportacion) && texto(i?.description) === copia);
+        if (copia && !deOtro && texto(attrs.descriptionHtml) === copia && !(attrs._ia ?? []).includes('descriptionHtml')) {
+            delete attrs.descriptionHtml;
+            cambio = true;
+        }
+        const plano = textoDeImportacion(c);
+        if (plano && vacio(product.aiDescription)) { product.aiDescription = plano; cambio = true; }
+    } else if (c.description) {
         if (pareceHtml(c.description)) {
             if (vacio(attrs.descriptionHtml)) { attrs.descriptionHtml = c.description; cambio = true; }
         } else if (vacio(product.aiDescription)) {

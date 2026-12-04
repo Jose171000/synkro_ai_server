@@ -1,3 +1,5 @@
+import { textoDeDatosConocidos } from './datos-conocidos';
+import { datosParaRegenerar, descripcionParaLaIA } from './entrada-para-regenerar';
 import { CategoriasBloqueadasService, CLAVE_CATEGORIA_RETIRADA } from '../categories/categorias-bloqueadas.service';
 import { ListingLink } from '../sync/entities/listing-link.entity';
 import { claveDeAjusteEspecifico, claveDeValor, guardarAjustes, opcionDeLaLista, unirAjustes, valorConAjuste } from '../products/ajustes-de-canal';
@@ -141,7 +143,14 @@ export class FalabellaAutoPrepService implements OnModuleInit {
         let attrs: Record<string, any> = { ...((product.aiAttributes as any) || {}) };
         const ids: Record<string, any> = { ...((product.marketplaceIds as any) || {}) };
         const nombre = product.aiTitle || product.name;
-        const descripcion = product.aiDescription || product.description || nombre;
+        // Todo lo que ya se sabe (también lo importado de un canal): la descripción (en texto o la de su ficha HTML), la categoría de
+        // su tienda y sus atributos. Con solo el nombre muchas veces no se puede categorizar.
+        const textoPrevio = descripcionParaLaIA(product);
+        const descripcion = [
+            product.aiDescription || product.description || textoPrevio || nombre,
+            product.category ? `Categoría en su tienda: ${product.category}` : '',
+            textoDeDatosConocidos(datosParaRegenerar(product)),
+        ].filter(Boolean).join('\n\n');
         let vision = (attrs.vision as ProductVision | undefined) ?? null;
         // Los campos que escribe la IA en este paso: la Ficha los muestra con su etiqueta hasta que una persona los edite.
         const marcasIA: CampoGeneral[] = [];
@@ -345,7 +354,8 @@ export class FalabellaAutoPrepService implements OnModuleInit {
         if (!attrs.descriptionHtml) {
             const ficha = await this.ai.generarDescripcionHtml({
                 nombre,
-                textoCliente: this.textoConocido(product),
+                // Al volver a redactar, la ficha anterior ya se quitó: si no había texto guardado, se parte del de esa ficha.
+                textoCliente: this.textoConocido(product) || textoPrevio.slice(0, 4000),
                 vision,
                 atributos: attrs,
                 imagenesDelProducto: (product.images ?? []).map((i) => i.url).filter(Boolean),
@@ -457,7 +467,7 @@ export class FalabellaAutoPrepService implements OnModuleInit {
         this.sync.proponerEjesConIA = (fichas) => this.ai.proponerEjesDeVariacion(fichas);
         this.sync.elegirCategoriaMeliConIA = (product) => this.ai.elegirCategoriaMeli(
             product.aiTitle || product.name,
-            product.aiDescription || product.description || '',
+            [descripcionParaLaIA(product), product.category ? `Categoría en su tienda: ${product.category}` : ''].filter(Boolean).join('\n\n'),
             product.aiTitle || product.name,
             (product.aiAttributes as any)?.vision ?? null,
         );

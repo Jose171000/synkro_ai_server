@@ -54,13 +54,28 @@ describe('la regla para todos los canales: lo del primero se conserva y los dem�
     it('el segundo canal rellena solo lo que el primero no trajo', () => {
         const producto = vacio();
         aplicarContenidoImportado(producto, 'woocommerce', filasDeProductoWoo(WOO, [], 'PEN', new Date(), unidades).rows[0].contenido!);
-        expect(producto.aiAttributes).toMatchObject({ descriptionHtml: '<p>Polo de algodón</p>', brand: 'Waufu', Material: 'Algodón', Color: 'Negro' });
-        expect(producto).toMatchObject({ aiDescription: null, category: 'Polos', packageWeight: 0.25, packageHeight: null, aiKeywords: ['mujer', 'manga  larga'] });
+        expect(producto.aiAttributes).toMatchObject({ brand: 'Waufu', Material: 'Algodón', Color: 'Negro' });
+        expect(producto.aiAttributes.descriptionHtml).toBeUndefined();
+        expect(producto).toMatchObject({ aiDescription: 'Polo de algodón\n\nPolo', category: 'Polos', packageWeight: 0.25, packageHeight: null, aiKeywords: ['mujer', 'manga  larga'] });
 
         aplicarContenidoImportado(producto, 'mercadolibre', { name: 'Otro', description: 'Texto de Mercado Libre', brand: 'Otra', atributos: {}, medidas: { packageWeight: 9, packageHeight: 5 }, category: 'Ropa' });
-        expect(producto).toMatchObject({ aiDescription: 'Texto de Mercado Libre', category: 'Polos', packageWeight: 0.25, packageHeight: 5 });
-        expect(producto.aiAttributes).toMatchObject({ descriptionHtml: '<p>Polo de algodón</p>', brand: 'Waufu' });
+        // El segundo canal no reemplaza el texto que trajo el primero.
+        expect(producto).toMatchObject({ aiDescription: 'Polo de algodón\n\nPolo', category: 'Polos', packageWeight: 0.25, packageHeight: 5 });
+        expect(producto.aiAttributes).toMatchObject({ brand: 'Waufu' });
         expect(Object.keys(producto.aiAttributes._importado)).toEqual(['woocommerce', 'mercadolibre']);
+    });
+
+    it('libera la ficha HTML que una versión anterior llenó con la descripción de la tienda, y no la de otro origen', () => {
+        const c = filasDeProductoWoo(WOO, [], 'PEN', new Date(), unidades).rows[0].contenido!;
+        const antes = { ...vacio(), aiAttributes: { descriptionHtml: c.description, _importado: { woocommerce: { description: c.description } } } };
+        expect(aplicarContenidoImportado(antes, 'woocommerce', c)).toBe(true);
+        expect(antes.aiAttributes.descriptionHtml).toBeUndefined();
+        expect(antes.aiDescription).toBe('Polo de algodón\n\nPolo');
+
+        const propia = { ...vacio(), aiAttributes: { descriptionHtml: '<h2>Ficha de la agencia</h2>' } };
+        aplicarContenidoImportado(propia, 'woocommerce', c);
+        expect(propia.aiAttributes.descriptionHtml).toBe('<h2>Ficha de la agencia</h2>');
+        expect(propia.aiDescription).toBe('Polo de algodón\n\nPolo');
     });
 
     it('un atributo no puede pisar datos internos del producto', () => {

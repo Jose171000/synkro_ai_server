@@ -1,3 +1,4 @@
+import { datosParaRegenerar, descripcionParaLaIA } from '../ai/entrada-para-regenerar';
 import { BadRequestException, ConflictException, Injectable, NotFoundException } from '@nestjs/common';
 import { soloLoVacio } from './solo-vacio';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -232,7 +233,8 @@ export class ProductGroupsService {
         const contenido = await this.ai.generateProductContent({
             storeId: ambito.storeId,
             name: grupo.name,
-            description: [base.description, base.aiDescription].filter((t, i, todos) => t && todos.indexOf(t) === i).join('\n\n'),
+            description: descripcionParaLaIA(base),
+            datosConocidos: datosParaRegenerar(base, (vista.axes ?? []).map((e: { name: string }) => e.name)),
             category: variantes.map((v) => v.category).find(Boolean),
             subcategory: variantes.map((v) => v.subCategory).find(Boolean),
             targetMarketplaces: opciones.marketplaces?.length ? opciones.marketplaces : (base.targetMarketplaces?.length ? base.targetMarketplaces : ['amazon', 'mercadolibre']),

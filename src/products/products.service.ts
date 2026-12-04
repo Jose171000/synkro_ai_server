@@ -1,3 +1,4 @@
+import { datosParaRegenerar, descripcionParaLaIA } from '../ai/entrada-para-regenerar';
 import { BadRequestException, ConflictException, Injectable, NotFoundException, Optional } from '@nestjs/common';
 import { soloLoVacio } from './solo-vacio';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -344,7 +345,7 @@ export class ProductsService {
 
         return this.aiService.rellenarAtributosDeRipley({
             nombre,
-            descripcion: [product.description, product.aiDescription].filter((t, i, todos) => t && todos.indexOf(t) === i).join('\n\n') || product.name,
+            descripcion: descripcionParaLaIA(product) || product.name,
             categoryId: entrada.categoryId,
             actuales: entrada.actuales ?? {},
             fotos,
@@ -383,7 +384,7 @@ export class ProductsService {
         const aiContent: any = await this.aiService.generateProductContent({
             name: nombre,
             ejes,
-            description: [product.description, product.aiDescription].filter((t, i, todos) => t && todos.indexOf(t) === i).join('\n\n'),
+            description: descripcionParaLaIA(product),
             category: product.category,
             subcategory: product.subCategory,
             targetMarketplaces: ['ripley'],
@@ -487,7 +488,9 @@ export class ProductsService {
         // La IA parte de todo lo que el producto ya tiene: nombre, texto, marca, fotos y la cuenta del dueño (para consultar a sus canales).
         const aiContent = await this.aiService.generateProductContent({
             name: product.name,
-            description: [product.description, product.aiDescription].filter((t, i, todos) => t && todos.indexOf(t) === i).join('\n\n'),
+            description: descripcionParaLaIA(product),
+            // Atributos, marca, peso y medidas que ya tiene (también lo importado de un canal): la IA parte de ellos y no los contradice.
+            datosConocidos: datosParaRegenerar(product),
             category: product.category,
             subcategory: product.subCategory,
             targetMarketplaces: options?.marketplaces || product.targetMarketplaces || ['amazon', 'mercadolibre'],
