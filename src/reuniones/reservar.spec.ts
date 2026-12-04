@@ -55,3 +55,15 @@ describe('reservar con opciones', () => {
         await expect(sinHueco.servicio.reservar('u-ana', 's1', lunes.toISOString(), 'asesoria', { minutos: 60 })).rejects.toThrow('ya no está libre');
     });
 });
+
+describe('lo que pide la pantalla de reuniones', () => {
+    it('la consulta de tareas incluye en el select la columna por la que ordena (si falta, la base responde error)', async () => {
+        const { servicio } = armar();
+        const consultas: any[] = [];
+        (servicio as any).tareas = { find: async (o: any) => { consultas.push(o); return []; } };
+        (servicio as any).google.disponible = async () => true;
+        await servicio.listar('s1');
+        expect(consultas.length).toBeGreaterThan(0);
+        for (const o of consultas) for (const columna of Object.keys(o.order ?? {})) expect(o.select).toHaveProperty(columna, true);
+    });
+});

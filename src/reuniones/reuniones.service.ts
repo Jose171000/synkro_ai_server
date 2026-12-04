@@ -67,7 +67,7 @@ export class ReunionesService {
 
     /** Las tareas que el cliente ve, para relacionarlas con una reunión. */
     private async tareasDe(storeId: string) {
-        const filas = await this.tareas.find({ where: { store: { id: storeId }, visibleToClient: true }, select: { id: true, title: true, status: true }, order: { createdAt: 'DESC' }, take: 100 });
+        const filas = await this.tareas.find({ where: { store: { id: storeId }, visibleToClient: true }, select: { id: true, title: true, status: true, createdAt: true }, order: { createdAt: 'DESC' }, take: 100 });
         return filas.filter((t) => t.status !== 'listo').map((t) => ({ id: t.id, title: t.title }));
     }
 
