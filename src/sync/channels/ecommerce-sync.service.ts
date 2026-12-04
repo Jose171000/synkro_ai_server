@@ -1,8 +1,10 @@
+import type { PlanDeGrupo } from '../falabella/variantes-falabella';
+import { planearGruposDeTienda } from '../variantes-de-tienda';
 import { aplicarContenidoImportado, ContenidoDeCanal, resumenDeContenido } from '../contenido-importado';
 import { RipleyCatalogoService } from '../ripley/ripley-catalogo.service';
 import { BadRequestException, Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
-import { DeepPartial, IsNull, Repository } from 'typeorm';
+import { DeepPartial, IsNull, Repository, In } from 'typeorm';
 import Redis from 'ioredis';
 import { REDIS_CLIENT } from '../../redis/redis.module';
 import { MarketplaceConnection } from '../entities/marketplace-connection.entity';
@@ -307,6 +309,7 @@ export class EcommerceSyncService implements OnModuleInit {
                 variantes: number;
                 ejemplos: { parentSku: string; nombre: string; ejes: { name: string; values: string[] }[]; variantes: number }[];
                 sinResolver: GrupoSinResolver[];
+                yaAgrupadas?: number;
                 aplicado?: ResultadoDeAgrupar;
                 manuales?: ResultadoDeAgrupar;
             },
@@ -314,7 +317,11 @@ export class EcommerceSyncService implements OnModuleInit {
 
         // Las familias de variantes (solo Ripley por ahora). Las que la persona estructuró a mano mandan sobre las automáticas.
         const manuales = options.gruposManuales ?? [];
-        const plan = marketplace === 'ripley' ? planearGruposDeRipley(lectura.rows) : null;
+        // Ripley las deduce del código de producto; las tiendas web ya traen sus variaciones con sus opciones.
+        const deTienda = marketplace === 'ripley' ? null : planearGruposDeTienda(lectura.rows, marketplace === 'shopify' ? 'SHOPIFY' : 'WOO');
+        // Sin variaciones no hay bloque de variantes que mostrar.
+        const plan = marketplace === 'ripley' ? planearGruposDeRipley(lectura.rows)
+            : deTienda && (deTienda.grupos.length || deTienda.sinResolver.length) ? deTienda : null;
         const grupos = (plan?.grupos ?? []).filter((g) => !manuales.some((m) => m.parentSku === g.parentSku));
         if (plan) {
             resumen.variantes = {
@@ -325,6 +332,8 @@ export class EcommerceSyncService implements OnModuleInit {
             };
         }
         const vinculados = new Map<string, Product>();
+        /** Los productos de la tienda que ya existían, por SKU: para no volver a proponer las familias agrupadas. */
+        const existentes = new Map<string, string>();
 
         for (const fila of lectura.rows) {
             resumen.total++;
@@ -345,6 +354,7 @@ export class EcommerceSyncService implements OnModuleInit {
             if (encontrado.otraTienda) { resumen.enOtraTienda++; continue; }
             let product = encontrado.product;
             const estabaEnCatalogo = !!product;
+            if (product) existentes.set(fila.sku, product.id);
             if (estabaEnCatalogo) resumen.yaEnCatalogo++; else resumen.nuevas++;
 
             if (resumen.ejemplos.length < 10) {
@@ -390,9 +400,20 @@ export class EcommerceSyncService implements OnModuleInit {
             resumen.enlazadas++;
         }
 
+        // En las tiendas web no se repiten las familias ya agrupadas, y no se mueve un producto que ya está en otro grupo.
+        let porAplicar = grupos;
+        if (marketplace !== 'ripley' && grupos.length && resumen.variantes) {
+            porAplicar = await this.sinLoYaAgrupado(grupos, existentes, resumen.variantes);
+            Object.assign(resumen.variantes, {
+                grupos: porAplicar.length,
+                variantes: porAplicar.reduce((n, g) => n + g.variants.length, 0),
+                ejemplos: porAplicar.slice(0, 8).map((g) => ({ parentSku: g.parentSku, nombre: g.name, ejes: g.axes, variantes: g.variants.length })),
+            });
+        }
+
         // Con los productos ya creados o enlazados, se agrupan en el mismo paso (nunca se tocan fotos, precio ni stock).
         if (!options.dryRun && !options.soloCompletar && plan && this.variantImport && resumen.variantes) {
-            if (grupos.length) resumen.variantes.aplicado = await this.variantImport.aplicar(scope, grupos, vinculados);
+            if (porAplicar.length) resumen.variantes.aplicado = await this.variantImport.aplicar(scope, porAplicar, vinculados);
             if (manuales.length) resumen.variantes.manuales = await this.variantImport.aplicarManuales(scope, manuales, vinculados);
         }
 
@@ -412,6 +433,22 @@ export class EcommerceSyncService implements OnModuleInit {
             });
         }
         return resumen;
+    }
+
+    /** Quita las familias cuyos productos ya están agrupados; si solo lo están algunos, se explica y no se toca ninguno. */
+    private async sinLoYaAgrupado(
+        grupos: PlanDeGrupo[], existentes: Map<string, string>, resumen: { sinResolver: GrupoSinResolver[]; yaAgrupadas?: number },
+    ): Promise<PlanDeGrupo[]> {
+        const ids = [...new Set(grupos.flatMap((g) => g.variants.map((v) => existentes.get(v.sellerSku))).filter((x): x is string => !!x))];
+        if (!ids.length) return grupos;
+        const conGrupo = new Set((await this.products.find({ where: { id: In(ids) }, relations: { group: true } })).filter((p) => p.group).map((p) => p.id));
+        return grupos.filter((g) => {
+            const agrupadas = g.variants.filter((v) => conGrupo.has(existentes.get(v.sellerSku) ?? ''));
+            if (!agrupadas.length) return true;
+            if (agrupadas.length === g.variants.length) resumen.yaAgrupadas = (resumen.yaAgrupadas ?? 0) + 1;
+            else resumen.sinResolver.push({ parentSku: g.parentSku, skus: g.variants.map((v) => v.sellerSku), titulo: g.name, motivo: 'algunas de sus variaciones ya están en otro grupo de Synkro' });
+            return false;
+        });
     }
 
     /**

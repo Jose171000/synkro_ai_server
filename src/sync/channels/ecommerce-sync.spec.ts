@@ -1035,3 +1035,37 @@ describe('contenido al importar de WooCommerce', () => {
         expect(productos[0].aiAttributes.descriptionHtml).toBe('<p>De pared</p>');
     });
 });
+
+describe('variaciones de WooCommerce al importar', () => {
+    const variacion = (sku: string, talla: string) => fila({ sku, externalId: '20', variationId: sku, title: 'Polo', variation: `Talla: ${talla}`, opciones: { Talla: talla }, parentSku: 'POLO' });
+    const rows = [variacion('POLO-S', 'S'), variacion('POLO-M', 'M')];
+    const lectura = { rows, sinSku: 0, productos: 1, incompleto: false };
+    const producto = (id: string, sku: string, group: any = null) => ({ id, sku, name: sku, stock: 1, price: 10, group, store: { id: 't1' } }) as any;
+    const armar = (productos: any[]) => {
+        const variantImport = { aplicar: jest.fn(async () => ({ gruposCreados: 1, gruposActualizados: 0, variantesAgrupadas: 2, omitidos: [] })), aplicarManuales: jest.fn() };
+        const armado = construir({ conexiones: [cuenta()], productos, variantImport });
+        armado.cliente.listListings.mockResolvedValue(lectura);
+        return { ...armado, variantImport };
+    };
+
+    it('la vista previa los propone y la importación los agrupa, también los ya importados', async () => {
+        const { service, variantImport } = armar([producto('p1', 'POLO-S'), producto('p2', 'POLO-M')]);
+
+        const vista = await service.importListings(SCOPE, 'woocommerce', undefined, { dryRun: true });
+        expect(vista.variantes).toMatchObject({ grupos: 1, variantes: 2 });
+        expect(variantImport.aplicar).not.toHaveBeenCalled();
+
+        await service.importListings(SCOPE, 'woocommerce', undefined, {});
+        const [, grupos] = variantImport.aplicar.mock.calls[0] as any[];
+        expect(grupos[0]).toMatchObject({ parentSku: 'POLO', axes: [{ name: 'Talla', values: ['S', 'M'] }] });
+    });
+
+    it('lo que ya está agrupado no se vuelve a proponer ni se mueve', async () => {
+        const { service, variantImport } = armar([producto('p1', 'POLO-S', { id: 'g' }), producto('p2', 'POLO-M', { id: 'g' })]);
+
+        const r = await service.importListings(SCOPE, 'woocommerce', undefined, {});
+
+        expect(r.variantes).toMatchObject({ grupos: 0, yaAgrupadas: 1 });
+        expect(variantImport.aplicar).not.toHaveBeenCalled();
+    });
+});

@@ -117,6 +117,11 @@ export function filasDeProductoShopify(
             imageUrl: propia ?? destacada ?? imagenesProducto[0] ?? null,
             images: imagenes,
             contenido: contenidoDeProductoShopify(producto, v),
+            ...(unicaPorDefecto ? {} : {
+                opciones: Object.fromEntries((Array.isArray(v?.selectedOptions) ? v.selectedOptions : [])
+                    .map((o: any) => [texto(o?.name), texto(o?.value)])
+                    .filter(([n, o]: (string | null)[]) => n && o)),
+            }),
         });
     }
     return { rows, sinSku };

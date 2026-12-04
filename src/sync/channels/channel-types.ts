@@ -66,6 +66,9 @@ export interface ChannelListingRow {
     productDescription?: string | null;
     /** Todo lo que el canal dice del producto, para completar la ficha (solo lo que esté vacío). */
     contenido?: ContenidoDeCanal;
+    /** En una variación: en qué se distingue («Talla» → «M») y el SKU del producto al que pertenece, si tiene. */
+    opciones?: Record<string, string>;
+    parentSku?: string | null;
 }
 
 export interface ChannelListingsResult {

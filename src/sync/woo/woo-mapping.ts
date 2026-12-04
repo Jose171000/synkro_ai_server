@@ -159,6 +159,10 @@ export function filasDeProductoWoo(
             imageUrl: imagenes[0] ?? null,
             images: imagenes,
             contenido: contenidoDeProductoWoo(producto, v, unidades),
+            opciones: Object.fromEntries((Array.isArray(v?.attributes) ? v.attributes : [])
+                .map((a: any) => [texto(a?.name), texto(a?.option)])
+                .filter(([n, o]: (string | null)[]) => n && o)),
+            parentSku: texto(producto?.sku),
         });
     }
     return { rows, sinSku };
