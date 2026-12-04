@@ -1,3 +1,4 @@
+import { aplicarContenidoImportado, ContenidoDeCanal, resumenDeContenido } from '../contenido-importado';
 import { RipleyCatalogoService } from '../ripley/ripley-catalogo.service';
 import { BadRequestException, Inject, Injectable, OnModuleInit, Optional } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
@@ -272,7 +273,7 @@ export class EcommerceSyncService implements OnModuleInit {
         scope: SyncScope,
         marketplace: EcommerceChannel,
         connectionId: string | undefined,
-        options: { dryRun?: boolean; gruposManuales?: EntradaManual[] } = {},
+        options: { dryRun?: boolean; gruposManuales?: EntradaManual[]; soloCompletar?: boolean } = {},
     ) {
         const client = this.clientOf(marketplace);
         const connection = await this.sync.resolveConnection(scope.storeId, marketplace, connectionId);
@@ -298,6 +299,8 @@ export class EcommerceSyncService implements OnModuleInit {
             porEstado: {} as Record<string, number>,
             notaMedia: null as number | null,
             ejemplos: [] as { sku: string; nombre: string; estado: string; nota: number | null; enCatalogo: boolean }[],
+            /** Qué publicaciones traen cada dato y a cuántos productos se les completó algo que tenían vacío. */
+            contenido: { conDescripcion: 0, conMarca: 0, conAtributos: 0, conMedidas: 0, productosCompletados: 0 },
             // Solo Ripley: ofertas del mismo producto del catálogo de Ripley, agrupadas como variantes.
             variantes: undefined as undefined | {
                 grupos: number;
@@ -327,6 +330,17 @@ export class EcommerceSyncService implements OnModuleInit {
             resumen.total++;
             resumen.porEstado[fila.status] = (resumen.porEstado[fila.status] ?? 0) + 1;
 
+            // Ripley da la descripción y la marca en la oferta; sin título en ella, `title` es el SKU y no es un nombre.
+            const traido: ContenidoDeCanal | null = fila.contenido
+                ?? (marketplace === 'ripley' ? { name: fila.title === fila.sku ? '' : fila.title, description: fila.productDescription ?? '', brand: fila.brand ?? '', atributos: {} } : null);
+            if (traido) {
+                const lo = resumenDeContenido(traido);
+                if (lo.descripcion) resumen.contenido.conDescripcion++;
+                if (lo.marca) resumen.contenido.conMarca++;
+                if (lo.atributos) resumen.contenido.conAtributos++;
+                if (lo.medidas) resumen.contenido.conMedidas++;
+            }
+
             const encontrado = await this.sync.findProductBySku(scope, fila.sku);
             if (encontrado.otraTienda) { resumen.enOtraTienda++; continue; }
             let product = encontrado.product;
@@ -343,6 +357,14 @@ export class EcommerceSyncService implements OnModuleInit {
                 });
             }
             if (options.dryRun) continue;
+            // «Solo completar»: ni se crean productos ni se tocan los enlaces; solo se rellena lo vacío de los que ya están.
+            if (options.soloCompletar) {
+                if (product && traido && aplicarContenidoImportado(product, marketplace, traido)) {
+                    await this.products.save(product);
+                    resumen.contenido.productosCompletados++;
+                }
+                continue;
+            }
 
             if (!product) {
                 product = await this.products.save(this.products.create({
@@ -358,6 +380,10 @@ export class EcommerceSyncService implements OnModuleInit {
                     images: fila.images.slice(0, 10).map(url => ({ url })) as any,
                 }));
             }
+            if (traido && aplicarContenidoImportado(product, marketplace, traido)) {
+                product = await this.products.save(product);
+                resumen.contenido.productosCompletados++;
+            }
             await this.guardarEnlace(connection, product, fila);
             if (marketplace === 'ripley') await this.guardarDatosDeRipley(product, fila);
             vinculados.set(fila.sku, product);
@@ -365,7 +391,7 @@ export class EcommerceSyncService implements OnModuleInit {
         }
 
         // Con los productos ya creados o enlazados, se agrupan en el mismo paso (nunca se tocan fotos, precio ni stock).
-        if (!options.dryRun && plan && this.variantImport && resumen.variantes) {
+        if (!options.dryRun && !options.soloCompletar && plan && this.variantImport && resumen.variantes) {
             if (grupos.length) resumen.variantes.aplicado = await this.variantImport.aplicar(scope, grupos, vinculados);
             if (manuales.length) resumen.variantes.manuales = await this.variantImport.aplicarManuales(scope, manuales, vinculados);
         }

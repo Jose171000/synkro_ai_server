@@ -1004,3 +1004,34 @@ describe('Ripley: un envío que espera su aprobación', () => {
         expect(enlaces[0]).toMatchObject({ syncStatus: 'published', externalId: '5551' });
     });
 });
+
+describe('contenido al importar de WooCommerce', () => {
+    const contenido = { name: 'Reloj', description: '<p>De pared</p>', brand: 'Casio', atributos: { Material: 'Metal' } };
+    const lectura = (skus: string[]) => ({ rows: skus.map((sku) => fila({ sku, contenido })), sinSku: 0, productos: skus.length, incompleto: false });
+    const yaImportado = () => ({ id: 'p1', sku: 'REL-01', name: 'Mío', stock: 20, price: 100, aiAttributes: { brand: 'La mía' }, store: { id: 't1' } }) as any;
+
+    it('a un producto que ya existe le completa solo lo vacío', async () => {
+        const productos = [yaImportado()];
+        const { service, cliente } = construir({ conexiones: [cuenta()], productos });
+        cliente.listListings.mockResolvedValue(lectura(['REL-01']));
+
+        const r = await service.importListings(SCOPE, 'woocommerce', undefined);
+
+        expect(r.contenido).toMatchObject({ conDescripcion: 1, conMarca: 1, productosCompletados: 1 });
+        expect(productos[0]).toMatchObject({ name: 'Mío', price: 100, stock: 20, aiAttributes: { brand: 'La mía', descriptionHtml: '<p>De pared</p>', Material: 'Metal' } });
+    });
+
+    it('«solo completar» no crea productos ni toca los enlaces', async () => {
+        const productos = [yaImportado()];
+        const enlaces: any[] = [];
+        const { service, cliente } = construir({ conexiones: [cuenta()], productos, enlaces });
+        cliente.listListings.mockResolvedValue(lectura(['REL-01', 'NUEVO']));
+
+        const r = await service.importListings(SCOPE, 'woocommerce', undefined, { soloCompletar: true });
+
+        expect(r).toMatchObject({ enlazadas: 0, contenido: { productosCompletados: 1 } });
+        expect(productos).toHaveLength(1);
+        expect(enlaces).toHaveLength(0);
+        expect(productos[0].aiAttributes.descriptionHtml).toBe('<p>De pared</p>');
+    });
+});

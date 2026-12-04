@@ -39,6 +39,28 @@ function estadoDeProducto(status: any): ChannelListingRow['status'] {
     }
 }
 
+/** Lo que Shopify dice del producto además del precio, el stock y las fotos. */
+export function contenidoDeProductoShopify(producto: any, variante: any) {
+    const atributos: Record<string, string> = {};
+    for (const o of Array.isArray(variante?.selectedOptions) ? variante.selectedOptions : []) {
+        const nombre = texto(o?.name);
+        const valor = texto(o?.value);
+        if (nombre && valor && !(nombre === 'Title' && valor === 'Default Title')) atributos[nombre] = valor;
+    }
+    const codigo = texto(variante?.barcode);
+    if (codigo) atributos['EAN'] = codigo;
+    const categoria = texto(producto?.productType);
+    const tags = (Array.isArray(producto?.tags) ? producto.tags : []).map((t: any) => texto(t)).filter((t: any): t is string => !!t);
+    return {
+        name: texto(producto?.title) ?? '',
+        description: texto(producto?.descriptionHtml) ?? '',
+        brand: texto(producto?.vendor) ?? '',
+        atributos,
+        ...(categoria ? { category: categoria } : {}),
+        ...(tags.length ? { tags } : {}),
+    };
+}
+
 export function filasDeProductoShopify(
     producto: any,
     moneda: string | null,
@@ -94,6 +116,7 @@ export function filasDeProductoShopify(
             stock: Math.max(0, numero(v?.inventoryQuantity) ?? 0),
             imageUrl: propia ?? destacada ?? imagenesProducto[0] ?? null,
             images: imagenes,
+            contenido: contenidoDeProductoShopify(producto, v),
         });
     }
     return { rows, sinSku };

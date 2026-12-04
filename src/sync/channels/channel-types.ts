@@ -1,3 +1,4 @@
+import type { ContenidoDeCanal } from '../contenido-importado';
 import { NormalizedOrder } from '../order-details';
 import { EstadoDeVenta } from '../estado-de-venta';
 import { CostosDeVenta } from '../costos-de-venta';
@@ -63,6 +64,8 @@ export interface ChannelListingRow {
     /** Marca y descripción del producto en el canal, si la oferta las trae (Ripley). */
     brand?: string | null;
     productDescription?: string | null;
+    /** Todo lo que el canal dice del producto, para completar la ficha (solo lo que esté vacío). */
+    contenido?: ContenidoDeCanal;
 }
 
 export interface ChannelListingsResult {

@@ -22,7 +22,7 @@ describe('lo que trae la ficha de Falabella', () => {
     it('una ficha sin esos campos no falla', () => {
         const c = contenidoDeFichaFalabella({ SellerSku: 'X' } as any);
         expect(c).toEqual({ name: '', description: '', brand: '', atributos: {} });
-        expect(resumenDeContenido(c)).toEqual({ descripcion: false, marca: false, atributos: 0 });
+        expect(resumenDeContenido(c)).toEqual({ descripcion: false, marca: false, atributos: 0, medidas: false });
     });
 });
 

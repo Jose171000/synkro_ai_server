@@ -1,6 +1,7 @@
 import { EstadoDeVenta } from '../estado-de-venta';
 import { ChannelListingRow, ChannelOrder } from '../channels/channel-types';
 import { OrderLine } from '../order-details';
+import { contenidoDeProductoWoo, UnidadesWoo } from './woo-contenido';
 
 /**
  * Traduce lo que entrega WooCommerce (REST API v3) al formato común de Synkro:
@@ -86,6 +87,7 @@ export function filasDeProductoWoo(
     variaciones: any[],
     moneda: string | null,
     ahora: Date = new Date(),
+    unidades: UnidadesWoo = { peso: null, largo: null },
 ): { rows: ChannelListingRow[]; sinSku: number } {
     const externalId = texto(producto?.id);
     if (!externalId) return { rows: [], sinSku: 0 };
@@ -121,6 +123,7 @@ export function filasDeProductoWoo(
                 status: estadoPadre,
                 imageUrl: imagenesProducto[0] ?? null,
                 images: imagenesProducto,
+                contenido: contenidoDeProductoWoo(producto, null, unidades),
             }],
         };
     }
@@ -155,6 +158,7 @@ export function filasDeProductoWoo(
             status: estado,
             imageUrl: imagenes[0] ?? null,
             images: imagenes,
+            contenido: contenidoDeProductoWoo(producto, v, unidades),
         });
     }
     return { rows, sinSku };

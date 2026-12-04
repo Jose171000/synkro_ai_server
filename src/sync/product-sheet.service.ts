@@ -314,6 +314,8 @@ export class ProductSheetService {
                 categoryPath: categoria?.ruta ?? null,
                 categoryOrigin: categoria?.origen ?? null,
                 borrador: base.status === 'paused' && !base.pausedByUser,
+                // Lo que la tienda tenía de este producto al importarlo (solo para verlo: no se edita desde aquí).
+                importado: attrs._importado?.woocommerce ?? null,
             },
             listo: true,
         };

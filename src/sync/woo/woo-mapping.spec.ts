@@ -44,6 +44,7 @@ describe('producto simple', () => {
         const { rows, sinSku } = filasDeProductoWoo(simple, [], 'PEN', AHORA);
         expect(sinSku).toBe(0);
         expect(rows).toEqual([{
+            contenido: { name: 'Polo básico', description: '', brand: '', atributos: {} },
             sku: 'POLO-01', externalId: '101', variationId: null, title: 'Polo básico', variation: null,
             regularPrice: 50, salePrice: 45, stock: 12, status: 'published',
             permalink: 'https://mitienda.com/polo', imageUrl: 'https://img/polo1.jpg',

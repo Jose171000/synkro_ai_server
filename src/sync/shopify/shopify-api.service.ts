@@ -74,12 +74,13 @@ query Productos($cursor: String) {
     pageInfo { hasNextPage endCursor }
     nodes {
       id title status onlineStoreUrl
+      descriptionHtml vendor productType tags
       featuredImage { url }
       images(first: 5) { nodes { url } }
       variants(first: 100) {
         pageInfo { hasNextPage }
         nodes {
-          id sku title price compareAtPrice inventoryQuantity
+          id sku title price compareAtPrice inventoryQuantity barcode
           selectedOptions { name value }
           image { url }
         }

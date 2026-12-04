@@ -5,6 +5,7 @@ import {
     ChannelOrder, ChannelOrdersQuery, ChannelOrdersResult,
 } from '../channels/channel-types';
 import { filasDeProductoWoo, normalizarPedidoWoo } from './woo-mapping';
+import { UnidadesWoo } from './woo-contenido';
 
 const MAX_PRODUCTOS = 5000;
 const MAX_PAGINAS_VARIACIONES = 20;
@@ -141,9 +142,23 @@ export class WooApiService implements ChannelClient {
         return { accountId: host, nickname: host, currency };
     }
 
+    /** En qué unidades guarda la tienda el peso y las medidas. Sin poder leerlas no se importan: no se adivinan. */
+    private async leerUnidades(http: AxiosInstance): Promise<UnidadesWoo> {
+        const leer = async (ajuste: string) => {
+            try {
+                const { data } = await this.llamar(() => http.get(`/settings/products/${ajuste}`));
+                return texto(data?.value) ?? texto(data?.default);
+            } catch {
+                return null;
+            }
+        };
+        return { peso: await leer('woocommerce_weight_unit'), largo: await leer('woocommerce_dimension_unit') };
+    }
+
     async listListings(auth: ChannelAuth): Promise<ChannelListingsResult> {
         const http = this.cliente(auth);
         const currency = await this.leerMoneda(http);
+        const unidades = await this.leerUnidades(http);
 
         const productos: any[] = [];
         let incompleto = false;
@@ -171,7 +186,7 @@ export class WooApiService implements ChannelClient {
                 const variaciones = String(p?.type).toLowerCase() === 'variable' && p?.variations?.length
                     ? await this.leerVariaciones(http, p.id)
                     : [];
-                return filasDeProductoWoo(p, variaciones, currency);
+                return filasDeProductoWoo(p, variaciones, currency, new Date(), unidades);
             }));
             for (const r of resultados) {
                 rows.push(...r.rows);

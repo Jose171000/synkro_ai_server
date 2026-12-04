@@ -392,11 +392,12 @@ export class SyncController {
         @Query('dryRun') dryRun?: string,
         @Query('connectionId') connectionId?: string,
         @Body() dto?: ImportFalabellaDto,
+        @Query('soloCompletar') soloCompletar?: string,
     ) {
         if (!ECOMMERCE_CHANNELS.includes(marketplace as EcommerceChannel)) {
             throw new NotFoundException('Ese canal no existe.');
         }
-        return this.ecommerce.importListings(scopeOf(req), marketplace as EcommerceChannel, connectionId, { dryRun: dryRun === 'true', gruposManuales: dto?.gruposManuales });
+        return this.ecommerce.importListings(scopeOf(req), marketplace as EcommerceChannel, connectionId, { dryRun: dryRun === 'true', gruposManuales: dto?.gruposManuales, soloCompletar: soloCompletar === 'true' });
     }
 
     @Get('mercadolibre/listings/:listingId/discount-diagnosis')
