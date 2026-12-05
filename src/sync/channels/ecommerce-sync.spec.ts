@@ -93,7 +93,7 @@ function construir(over: { conexiones?: any[]; productos?: any[]; enlaces?: any[
     const alertas: any = { notificar: jest.fn(async () => undefined) };
     const service = new EcommerceSyncService(
         sync, {} as any, repoEnlaces as any, repoVentas as any, repoProductos as any, redis, notificaciones, alertas,
-        cliente, cliente, cliente, over.variantImport,
+        cliente, cliente, cliente, cliente, over.variantImport,
     );
     return { service, cliente, sync, productos, enlaces, ventas, avisos, conexiones, repoProductos };
 }
@@ -514,11 +514,11 @@ describe('WooCommerce: pedidos sin pago confirmado', () => {
 });
 
 describe('registro en SyncService', () => {
-    it('se da de alta para los tres canales al arrancar', () => {
+    it('se da de alta para los cuatro canales al arrancar', () => {
         const { service, sync } = construir();
         service.onModuleInit();
-        expect(sync.registerChannel).toHaveBeenCalledTimes(3);
-        expect(sync.registerChannel.mock.calls.map((c: any[]) => c[0])).toEqual(['woocommerce', 'shopify', 'ripley']);
+        expect(sync.registerChannel).toHaveBeenCalledTimes(4);
+        expect(sync.registerChannel.mock.calls.map((c: any[]) => c[0])).toEqual(['woocommerce', 'shopify', 'ripley', 'intercorp']);
     });
 });
 

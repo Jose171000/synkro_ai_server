@@ -11,7 +11,7 @@ import { descripcionEnTextoPlano } from './meli/descripcion-meli';
  *    si estaban vacíos: lo que trajo el primer canal se conserva y los siguientes solo completan lo que faltaba.
  */
 
-export type CanalDeImportacion = 'falabella' | 'mercadolibre' | 'woocommerce' | 'shopify' | 'ripley' | 'yavendio';
+export type CanalDeImportacion = 'falabella' | 'mercadolibre' | 'woocommerce' | 'shopify' | 'ripley' | 'yavendio' | 'intercorp';
 
 export interface ContenidoDeCanal {
     name: string;
@@ -62,7 +62,7 @@ export function contenidoDeItemMeli(item: any, descripcion?: string | null): Con
  * Las tiendas web (WooCommerce, Shopify) y Ripley: su descripción va al campo de TEXTO, que es lo que sirve para publicar en
  * cualquier canal. La ficha HTML se deja libre para generarla de nuevo para los canales que la aceptan.
  */
-const DESCRIPCION_COMO_TEXTO: CanalDeImportacion[] = ['woocommerce', 'shopify', 'ripley', 'yavendio'];
+const DESCRIPCION_COMO_TEXTO: CanalDeImportacion[] = ['woocommerce', 'shopify', 'ripley', 'yavendio', 'intercorp'];
 
 /** La descripción de un canal (y su descripción corta, si trae otra) en texto plano. */
 export function textoDeImportacion(c: { description?: string | null; shortDescription?: string | null }): string {

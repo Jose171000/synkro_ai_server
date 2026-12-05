@@ -13,9 +13,9 @@ import { CostosDeVenta } from '../costos-de-venta';
  */
 
 /** Canales de tienda propia que habla EcommerceSyncService. */
-export type EcommerceChannel = 'woocommerce' | 'shopify' | 'ripley';
+export type EcommerceChannel = 'woocommerce' | 'shopify' | 'ripley' | 'intercorp';
 
-export const ECOMMERCE_CHANNELS: EcommerceChannel[] = ['woocommerce', 'shopify', 'ripley'];
+export const ECOMMERCE_CHANNELS: EcommerceChannel[] = ['woocommerce', 'shopify', 'ripley', 'intercorp'];
 
 /** Credenciales ya descifradas de una cuenta. */
 export interface ChannelAuth {
@@ -23,9 +23,10 @@ export interface ChannelAuth {
      * WooCommerce: dirección de la tienda, por ejemplo https://mitienda.com
      * Shopify: dominio de la tienda, por ejemplo mitienda.myshopify.com
      * Ripley: dirección de su instancia, por ejemplo ripleyperu-prod.mirakl.net
+     * Intercorp: el correo con el que se entra al Seller Center.
      */
     site: string;
-    /** WooCommerce: consumer key. Shopify: token de acceso de la Admin API. Ripley: la clave de API de la tienda. */
+    /** WooCommerce: consumer key. Shopify: token de acceso de la Admin API. Ripley: la clave de API de la tienda. Intercorp: la contraseña. */
     token: string;
     /** WooCommerce: consumer secret. Shopify: no se usa. */
     secret?: string;
@@ -69,6 +70,8 @@ export interface ChannelListingRow {
     /** En una variación: en qué se distingue («Talla» → «M») y el SKU del producto al que pertenece, si tiene. */
     opciones?: Record<string, string>;
     parentSku?: string | null;
+    /** Intercorp: el UPC del producto en el portal (su único código). `sku` lleva el SKU de Synkro al que corresponde. */
+    upc?: string | null;
 }
 
 export interface ChannelListingsResult {

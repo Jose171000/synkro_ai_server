@@ -19,6 +19,8 @@ import { firmaDePromo, preciosParaCanal } from '../precios-por-canal';
 import { WooApiService } from '../woo/woo-api.service';
 import { ShopifyApiService } from '../shopify/shopify-api.service';
 import { RipleyApiService } from '../ripley/ripley-api.service';
+import { IntercorpApiService } from '../intercorp/intercorp-api.service';
+import { normalizarCorreoDeIntercorp } from '../intercorp/intercorp-mapping';
 import { planearGruposDeRipley } from '../ripley/variantes-ripley';
 import { armarOfertaParaEnviar, resumenDeCambios, ripleyEnviaPrecio, skuPermitidoParaRipley } from '../ripley/ripley-oferta';
 import type { ColoresDeFamilia, FamiliaParaColores } from '../../ai/product-vision.service';
@@ -39,13 +41,16 @@ import {
     ECOMMERCE_CHANNELS,
 } from './channel-types';
 
-const NOMBRES: Record<EcommerceChannel, string> = { woocommerce: 'WooCommerce', shopify: 'Shopify', ripley: 'Ripley' };
+const NOMBRES: Record<EcommerceChannel, string> = { woocommerce: 'WooCommerce', shopify: 'Shopify', ripley: 'Ripley', intercorp: 'Intercorp' };
 
 /**
  * Mandar stock y precio a Ripley está apagado hasta probarlo con la tienda real (POST /api/offers reemplaza la oferta entera).
  * Se enciende con RIPLEY_PUSH_ENABLED=true.
  */
 const ripleyPuedeEscribir = () => process.env.RIPLEY_PUSH_ENABLED === 'true';
+
+/** Intercorp (sin API oficial) por ahora solo se lee: el envío de stock y precio no está programado todavía. */
+const intercorpPuedeEscribir = () => false;
 
 /** Por debajo de estas unidades se avisa que un producto se agota. */
 const LOW_STOCK_THRESHOLD = 5;
@@ -97,10 +102,11 @@ export class EcommerceSyncService implements OnModuleInit {
         woo: WooApiService,
         shopify: ShopifyApiService,
         ripley: RipleyApiService,
+        intercorp: IntercorpApiService,
         @Optional() private readonly variantImport?: FalabellaVariantImportService,
         @Optional() private readonly ripleyCatalogo?: RipleyCatalogoService,
     ) {
-        this.clients = { woocommerce: woo, shopify, ripley };
+        this.clients = { woocommerce: woo, shopify, ripley, intercorp };
     }
 
     /** Se da de alta en SyncService para que su consulta periódica, historial y cola lo usen. */
@@ -114,7 +120,9 @@ export class EcommerceSyncService implements OnModuleInit {
                 pushInventory: (productId, connectionId, opciones) => (
                     canal === 'ripley' && !ripleyPuedeEscribir()
                         ? Promise.resolve({ omitido: 'El envío a Ripley está apagado: el cambio no se mandó a Ripley.' })
-                        : this.pushInventory(canal, productId, connectionId, opciones)
+                        : canal === 'intercorp' && !intercorpPuedeEscribir()
+                            ? Promise.resolve({ omitido: 'Intercorp todavía solo se lee: el cambio no se mandó a Intercorp.' })
+                            : this.pushInventory(canal, productId, connectionId, opciones)
                 ),
             });
         }
@@ -139,6 +147,10 @@ export class EcommerceSyncService implements OnModuleInit {
                 token: connection.accessToken,
                 secret: secrets.consumerSecret,
             };
+        }
+        if (connection.marketplace === 'intercorp') {
+            const secrets = (connection.secrets ?? {}) as { email?: string };
+            return { site: secrets.email ?? '', token: connection.accessToken };
         }
         if (connection.marketplace === 'ripley') {
             const secrets = (connection.secrets ?? {}) as { site?: string };
@@ -225,6 +237,7 @@ export class EcommerceSyncService implements OnModuleInit {
         input: EcommerceConnectInput,
     ): Promise<{ id: string; marketplace: string; nickname: string; currency: string | null }> {
         const client = this.clientOf(marketplace);
+        if (marketplace === 'intercorp') return this.connectIntercorp(scope, input);
         const esRipley = marketplace === 'ripley';
         // Ripley: la dirección se valida (solo *.mirakl.net) y, si va vacía, es la de Perú.
         const site = esRipley ? normalizarHostDeRipley(input.site) : (input.site ?? '').trim();
@@ -262,6 +275,31 @@ export class EcommerceSyncService implements OnModuleInit {
         return { id: saved.id, marketplace, nickname: cuenta.nickname, currency: saved.currency ?? null };
     }
 
+    /**
+     * Intercorp no tiene API: se entra con el correo y la contraseña del Seller Center (de preferencia un usuario creado solo para
+     * Synkro). La contraseña se guarda cifrada en accessToken y el correo en secrets; el token del portal vive solo en memoria.
+     */
+    private async connectIntercorp(scope: SyncScope, input: EcommerceConnectInput) {
+        const email = normalizarCorreoDeIntercorp(input.site);
+        const password = String(input.token ?? '');
+        if (!email) throw new BadRequestException('Escribe el correo con el que entras al Seller Center de Intercorp.');
+        if (!password.trim()) throw new BadRequestException('Escribe la contraseña del Seller Center de Intercorp.');
+
+        // Si el correo o la contraseña no sirven, esto lanza un error que explica por qué y no se guarda nada.
+        const cuenta = await this.clientOf('intercorp').verify({ site: email, token: password });
+
+        const connection = await this.sync.findOrCreateConnection(scope, 'intercorp', cuenta.accountId);
+        connection.externalNickname = cuenta.nickname;
+        connection.accessToken = password;
+        connection.refreshToken = null as any;
+        connection.expiresAt = null;
+        connection.status = 'active';
+        connection.currency = cuenta.currency ?? connection.currency ?? null;
+        connection.secrets = { email };
+        const saved = await this.sync.saveConnection(scope, connection, input.label);
+        return { id: saved.id, marketplace: 'intercorp', nickname: cuenta.nickname, currency: saved.currency ?? null };
+    }
+
     // ─────────────────────────────────────────────────────────────
     // Importar publicaciones
     // ─────────────────────────────────────────────────────────────
@@ -288,6 +326,9 @@ export class EcommerceSyncService implements OnModuleInit {
                 if (url) { fila.imageUrl = url; fila.images = [url]; }
             }
         }
+
+        // Intercorp solo tiene UPC: se busca el producto de Synkro que lo tenga como EAN y se usa su SKU.
+        if (marketplace === 'intercorp') await this.skusDeUpcs(scope, lectura.rows);
 
         const resumen = {
             publicaciones: lectura.productos,
@@ -394,6 +435,11 @@ export class EcommerceSyncService implements OnModuleInit {
                 product = await this.products.save(product);
                 resumen.contenido.productosCompletados++;
             }
+            // Intercorp: el UPC queda como EAN del producto (si no tenía uno), que es lo que se usa para enlazarlo y para publicarlo.
+            if (marketplace === 'intercorp' && fila.upc && !String(((product.aiAttributes as any) ?? {}).ean ?? '').trim()) {
+                product.aiAttributes = { ...((product.aiAttributes as any) ?? {}), ean: fila.upc } as any;
+                product = await this.products.save(product);
+            }
             await this.guardarEnlace(connection, product, fila);
             if (marketplace === 'ripley') await this.guardarDatosDeRipley(product, fila);
             vinculados.set(fila.sku, product);
@@ -491,6 +537,33 @@ export class EcommerceSyncService implements OnModuleInit {
         if (!Object.keys(cambios).length) return;
         await this.products.update(product.id, cambios as any);
         Object.assign(product, cambios);
+    }
+
+    /**
+     * Intercorp: cada fila trae el UPC del portal. Si un producto de la tienda lo tiene guardado como EAN (o GTIN), la fila toma su SKU;
+     * si no, el UPC hace de SKU (enlaza con un producto que tenga ese SKU, o crea uno nuevo con él).
+     */
+    private async skusDeUpcs(scope: SyncScope, filas: ChannelListingRow[]): Promise<void> {
+        const upcs = [...new Set(filas.map((f) => f.upc ?? f.sku).filter(Boolean))];
+        if (!upcs.length) return;
+        const encontrados = await this.products.createQueryBuilder('p')
+            .select(['p.id', 'p.sku', 'p.aiAttributes'])
+            .where('p."storeId" = :storeId', { storeId: scope.storeId })
+            .andWhere(`(p."aiAttributes"->>'ean' IN (:...upcs) OR p."aiAttributes"->>'gtin' IN (:...upcs))`, { upcs })
+            .getMany();
+        const porUpc = new Map<string, string>();
+        for (const p of encontrados) {
+            const a = (p.aiAttributes as any) ?? {};
+            for (const codigo of [a.ean, a.gtin]) {
+                const c = String(codigo ?? '').trim();
+                if (c && p.sku && !porUpc.has(c)) porUpc.set(c, p.sku);
+            }
+        }
+        for (const fila of filas) {
+            const upc = fila.upc ?? fila.sku;
+            const sku = porUpc.get(upc);
+            if (sku) fila.sku = sku;
+        }
     }
 
     private async guardarEnlace(connection: MarketplaceConnection, product: Product, fila: ChannelListingRow): Promise<void> {
@@ -803,6 +876,7 @@ export class EcommerceSyncService implements OnModuleInit {
         const canal = connection.marketplace as EcommerceChannel;
         // Los ids de venta se repiten entre tiendas WooCommerce distintas: se prefija con la tienda.
         const externalId = `${connection.externalUserId}:${orden.externalId}`;
+        if (canal === 'intercorp') await this.skusDeLineasIntercorp(connection, orden);
 
         // Un canal que informa el estado de la venta (Ripley): si ya la teníamos, solo se refleja lo que cambió en el canal
         // (aceptada, enviada, recibida, cancelada…). Va antes de «no pagada» porque una venta registrada puede cancelarse después.
@@ -969,6 +1043,23 @@ export class EcommerceSyncService implements OnModuleInit {
     }
 
     /** El producto de la tienda de la cuenta; si es anterior a las tiendas, el del dueño. */
+    /**
+     * Intercorp: las líneas de un pedido no traen el UPC sino el id del producto en el portal (channelItemId). El producto de Synkro
+     * es el que está enlazado a ese id en esta cuenta; la línea toma su SKU. Sin enlace la línea queda sin SKU (no mueve stock).
+     */
+    private async skusDeLineasIntercorp(connection: MarketplaceConnection, orden: ChannelOrder): Promise<void> {
+        const ids = [...new Set(orden.normalized.lines.filter((l) => !l.sku && l.channelItemId).map((l) => String(l.channelItemId)))];
+        if (!ids.length) return;
+        const enlaces = await this.links.find({
+            where: { marketplace: 'intercorp', connection: { id: connection.id }, externalId: In(ids) },
+            relations: { product: true },
+        });
+        const skuPorId = new Map(enlaces.filter((e) => e.product?.sku).map((e) => [String(e.externalId), e.product.sku]));
+        for (const linea of orden.normalized.lines) {
+            if (!linea.sku && linea.channelItemId) linea.sku = skuPorId.get(String(linea.channelItemId)) ?? null;
+        }
+    }
+
     private async productoDeLaCuenta(connection: MarketplaceConnection, sku: string): Promise<Product | null> {
         const storeId = connection.store?.id;
         return this.products.findOne({

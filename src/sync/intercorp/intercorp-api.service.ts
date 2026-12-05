@@ -1,0 +1,244 @@
+import { BadRequestException, Injectable, Logger } from '@nestjs/common';
+import axios, { AxiosRequestConfig } from 'axios';
+import { createHash } from 'crypto';
+import {
+    ChannelAuth,
+    ChannelClient,
+    ChannelListingRow,
+    ChannelListingsResult,
+    ChannelOrder,
+    ChannelOrdersQuery,
+    ChannelOrdersResult,
+} from '../channels/channel-types';
+import { fechaDeFiltroIntercorp, filasDeProductoIntercorp, normalizarCorreoDeIntercorp, normalizarPedidoIntercorp } from './intercorp-mapping';
+
+/** Acceso (login y renovación del token). */
+const API_ACCESO = 'https://prd.api.sellercenter.pe/sellercenter';
+/** Productos, pedidos y categorías. */
+const API_PRINCIPAL = 'https://inretail.mysellercenter.com/sellercenter/api/v1';
+/** Datos del vendedor. */
+const API_VENDEDOR = 'https://prd.api.mp.sellercenter.pe/seller-service/v1';
+/**
+ * Clave fija que el portal manda en el login y en la renovación. No es un secreto de la cuenta: va en el código público del portal
+ * (sellercenter.intercorpretail.pe) para todos los vendedores. Se puede cambiar por variable de entorno si Intercorp la rota.
+ */
+const CLAVE_DEL_PORTAL = () => process.env.INTERCORP_PORTAL_API_KEY || '2MHMdfPMTgBKO9avz85yux74vtrS4eVFMlNXhN3rbPeEzLuh';
+
+const PAGINA = 50;
+const MAX_PRODUCTOS = 5000;
+const TIMEOUT_MS = 25_000;
+/** El portal entrega por defecto los pedidos de los últimos 30 días; la consulta periódica mira 30 días hacia atrás para captar cambios de estado. */
+const DIAS_DE_CAMBIOS = 30;
+/** Se renueva el token un poco antes de que venza (dura 24 h). */
+const MARGEN_MS = 10 * 60_000;
+
+/** Traduce un error del portal de Intercorp a un mensaje claro en español. */
+export function describirErrorIntercorp(error: any): string {
+    const status = error?.response?.status;
+    const data = error?.response?.data;
+    if (status === 401 || status === 403) return 'Intercorp rechazó el acceso: el correo o la contraseña no son correctos, o el usuario no tiene permiso.';
+    if (status === 404) return 'Intercorp no encontró lo pedido. Puede que hayan cambiado su portal: avisa al equipo de Synkro.';
+    if (status === 429) return 'Intercorp limitó las peticiones. Inténtalo de nuevo en unos segundos.';
+    if (status && status >= 500) return `Intercorp tiene un problema en este momento (HTTP ${status}). Inténtalo de nuevo más tarde.`;
+    if (typeof data === 'string' && /<html|<!doctype/i.test(data)) return 'Intercorp devolvió una página web en vez de datos. Puede que hayan cambiado su portal: avisa al equipo de Synkro.';
+    if (!error?.response && (error?.code || error?.request)) return `No se pudo contactar con Intercorp (${error?.code || error?.message || 'error de red'}).`;
+    const detalle = typeof data?.message === 'string' ? data.message : typeof data?.errorMessage === 'string' ? data.errorMessage : null;
+    return `Error de Intercorp${status ? ` (HTTP ${status})` : ''}: ${detalle ?? error?.message ?? 'error desconocido'}`;
+}
+
+interface Sesion { accessToken: string; refreshToken: string | null; vence: number }
+
+/**
+ * Cliente de Intercorp Retail Seller Center. No hay API oficial: usa las mismas llamadas que el portal (ver docs/intercorp-integracion.md).
+ * Entra con el correo y la contraseña de la cuenta (ChannelAuth.site = correo, ChannelAuth.token = contraseña), guarda la sesión en
+ * memoria y la renueva sola. Por ahora solo LEE: productos y pedidos. Mandar stock y precio está apagado hasta probarlo.
+ */
+@Injectable()
+export class IntercorpApiService implements ChannelClient {
+    readonly channel = 'intercorp' as const;
+    private readonly logger = new Logger('IntercorpApi');
+    /** Sesiones abiertas, por cuenta (huella del correo y la contraseña: si cambia la contraseña, se entra de nuevo). */
+    private readonly sesiones = new Map<string, Sesion>();
+    /** Un solo login a la vez por cuenta. */
+    private readonly entrando = new Map<string, Promise<Sesion>>();
+
+    private credenciales(auth: ChannelAuth): { correo: string; clave: string; llave: string } {
+        const correo = normalizarCorreoDeIntercorp(auth.site);
+        const clave = String(auth.token ?? '');
+        if (!correo || !clave) throw new BadRequestException('Faltan el correo o la contraseña de Intercorp.');
+        const llave = createHash('sha256').update(`${correo}\u0000${clave}`).digest('hex');
+        return { correo, clave, llave };
+    }
+
+    private async login(correo: string, clave: string): Promise<Sesion> {
+        try {
+            const { data } = await axios.post(`${API_ACCESO}/security/v1/login`, { username: correo, password: clave }, {
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', apiKey: CLAVE_DEL_PORTAL() },
+                timeout: TIMEOUT_MS,
+                maxRedirects: 0,
+            });
+            return this.sesionDe(data);
+        } catch (error: any) {
+            if (error instanceof BadRequestException) throw error;
+            throw new BadRequestException(describirErrorIntercorp(error));
+        }
+    }
+
+    private async renovar(refreshToken: string): Promise<Sesion | null> {
+        try {
+            const { data } = await axios.post(`${API_ACCESO}/security/v1/token/refresh`, { refreshToken }, {
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', apiKey: CLAVE_DEL_PORTAL() },
+                timeout: TIMEOUT_MS,
+                maxRedirects: 0,
+            });
+            return this.sesionDe(data);
+        } catch {
+            return null;
+        }
+    }
+
+    private sesionDe(respuesta: any): Sesion {
+        const d = respuesta?.data ?? respuesta ?? {};
+        const accessToken = d.accessToken ?? d.access_token ?? d.token;
+        if (!accessToken) {
+            throw new BadRequestException(`Intercorp no aceptó el acceso${respuesta?.message ? `: ${respuesta.message}` : '. Revisa el correo y la contraseña.'}`);
+        }
+        const segundos = Number(d.expiresIn ?? d.expires_in) || 86_400;
+        return { accessToken, refreshToken: d.refreshToken ?? d.refresh_token ?? null, vence: Date.now() + segundos * 1000 };
+    }
+
+    /** Un token válido para la cuenta: el guardado, uno renovado o uno nuevo. */
+    private async token(auth: ChannelAuth, forzar = false): Promise<string> {
+        const { correo, clave, llave } = this.credenciales(auth);
+        const actual = this.sesiones.get(llave);
+        if (!forzar && actual && actual.vence - MARGEN_MS > Date.now()) return actual.accessToken;
+
+        let pendiente = this.entrando.get(llave);
+        if (!pendiente) {
+            pendiente = (async () => {
+                const renovada = !forzar && actual?.refreshToken ? await this.renovar(actual.refreshToken) : null;
+                return renovada ?? (await this.login(correo, clave));
+            })();
+            this.entrando.set(llave, pendiente);
+        }
+        try {
+            const sesion = await pendiente;
+            this.sesiones.set(llave, sesion);
+            return sesion.accessToken;
+        } finally {
+            this.entrando.delete(llave);
+        }
+    }
+
+    /** GET autenticado. Si Intercorp dice que la sesión venció, se entra de nuevo una vez y se reintenta. */
+    private async get<T = any>(auth: ChannelAuth, url: string, params: Record<string, string | number | undefined> = {}): Promise<T> {
+        const pedir = async (token: string) => {
+            const config: AxiosRequestConfig = {
+                params,
+                headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
+                timeout: TIMEOUT_MS,
+                maxRedirects: 0,
+            };
+            return (await axios.get<T>(url, config)).data;
+        };
+        try {
+            return await pedir(await this.token(auth));
+        } catch (error: any) {
+            if (error instanceof BadRequestException) throw error;
+            if (error?.response?.status === 401) {
+                try { return await pedir(await this.token(auth, true)); }
+                catch (otra: any) { throw otra instanceof BadRequestException ? otra : new BadRequestException(describirErrorIntercorp(otra)); }
+            }
+            throw new BadRequestException(describirErrorIntercorp(error));
+        }
+    }
+
+    /** Entra con el correo y la contraseña y dice qué vendedor es. */
+    async verify(auth: ChannelAuth) {
+        const { correo } = this.credenciales(auth);
+        await this.token(auth, true);
+        let sellerId: string | null = null;
+        let nombre: string | null = null;
+        try {
+            const estado = await this.get<any>(auth, `${API_VENDEDOR}/sellers/status`, { email: correo });
+            sellerId = estado?.data?.sellerId != null ? String(estado.data.sellerId) : null;
+            if (sellerId) {
+                const vendedor = await this.get<any>(auth, `${API_VENDEDOR}/sellers/${encodeURIComponent(sellerId)}`);
+                nombre = vendedor?.data?.general?.tradeName ?? vendedor?.data?.general?.businessName ?? null;
+            }
+        } catch (error: any) {
+            // Un usuario secundario puede no tener acceso a los datos del vendedor: se identifica por el nombre de la cuenta de sus productos.
+            this.logger.warn(`Intercorp: no se pudieron leer los datos del vendedor (${error?.message}).`);
+        }
+        if (!sellerId || !nombre) {
+            const productos = await this.get<any[]>(auth, `${API_PRINCIPAL}/products`, this.filtroDeProductos(0, 1));
+            const cuenta = Array.isArray(productos) ? productos[0]?.accountName : null;
+            sellerId = sellerId ?? (cuenta ? String(cuenta) : correo);
+            nombre = nombre ?? (cuenta ? String(cuenta) : correo);
+        }
+        return { accountId: sellerId, nickname: String(nombre).slice(0, 120), currency: 'PEN' };
+    }
+
+    private filtroDeProductos(desde: number, cuantos: number) {
+        return { from: desde, size: cuantos, fromDate: '', toDate: '', sortBy: 'id', sortOrder: 'desc', text: '', status: '', marketplaces: '', categoryId: '', accountName: '', brandId: '' };
+    }
+
+    /** Todos los productos de la cuenta, una fila por UPC. */
+    async listListings(auth: ChannelAuth): Promise<ChannelListingsResult> {
+        const rows: ChannelListingRow[] = [];
+        let sinSku = 0;
+        let leidos = 0;
+        let incompleto = false;
+        for (let desde = 0; ; desde += PAGINA) {
+            if (desde >= MAX_PRODUCTOS) { incompleto = true; break; }
+            const pagina = await this.get<any[]>(auth, `${API_PRINCIPAL}/products`, this.filtroDeProductos(desde, PAGINA));
+            const productos = Array.isArray(pagina) ? pagina : [];
+            for (const producto of productos) {
+                leidos++;
+                const r = filasDeProductoIntercorp(producto);
+                rows.push(...r.filas);
+                sinSku += r.sinSku;
+            }
+            if (productos.length < PAGINA) break;
+        }
+        return { rows, sinSku, productos: leidos, incompleto };
+    }
+
+    /**
+     * Los pedidos. El portal filtra por fecha de creación (día, hora de Perú) y no por fecha de cambio: la consulta periódica pide los
+     * creados en los últimos 30 días, que es donde caen los cambios de estado. Los que esperan el pago no se piden (el portal tampoco los muestra).
+     */
+    async listOrders(auth: ChannelAuth, query: ChannelOrdersQuery): Promise<ChannelOrdersResult> {
+        const ahora = new Date();
+        const desde = query.createdFrom ?? new Date((query.updatedFrom ?? ahora).getTime() - DIAS_DE_CAMBIOS * 86_400_000);
+        const hasta = query.createdTo ?? ahora;
+        const orders: ChannelOrder[] = [];
+        let incompleto = false;
+        for (let inicio = 0; ; inicio += PAGINA) {
+            if (orders.length >= query.max) { incompleto = true; break; }
+            const pagina = await this.get<any[]>(auth, `${API_PRINCIPAL}/orders`, {
+                from: inicio, size: PAGINA, sortOrder: 'desc', sortBy: 'creationDate',
+                text: '', status: '', marketplaces: '', accountName: '', tags: '', paymentProof: '',
+                fromDate: fechaDeFiltroIntercorp(desde),
+                toDate: fechaDeFiltroIntercorp(new Date(hasta.getTime() + 86_400_000)),
+                mustNotHaveStatus: 'payment-pending',
+            });
+            const crudos = Array.isArray(pagina) ? pagina : [];
+            for (const crudo of crudos) {
+                const orden = normalizarPedidoIntercorp(crudo);
+                if (!orden.externalId) continue;
+                if (query.createdFrom && orden.orderDate < query.createdFrom) continue;
+                if (query.createdTo && orden.orderDate > query.createdTo) continue;
+                orders.push(orden);
+            }
+            if (crudos.length < PAGINA) break;
+        }
+        orders.sort((a, b) => b.orderDate.getTime() - a.orderDate.getTime());
+        return { orders: orders.slice(0, query.max), incompleto };
+    }
+
+    /** Apagado: mandar stock y precio a Intercorp todavía no se probó con una cuenta real. */
+    async setInventory(): Promise<void> {
+        throw new BadRequestException('Enviar stock y precio a Intercorp todavía no está disponible: por ahora Synkro solo lee esa cuenta.');
+    }
+}

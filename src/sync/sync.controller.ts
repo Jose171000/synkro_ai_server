@@ -20,6 +20,7 @@ import { ConnectFalabellaDto } from './dto/connect-falabella.dto';
 import { ConnectWooCommerceDto } from './dto/connect-woocommerce.dto';
 import { ConnectShopifyDto } from './dto/connect-shopify.dto';
 import { ConnectRipleyDto } from './dto/connect-ripley.dto';
+import { ConnectIntercorpDto } from './dto/connect-intercorp.dto';
 import { EcommerceSyncService } from './channels/ecommerce-sync.service';
 import { ECOMMERCE_CHANNELS, EcommerceChannel } from './channels/channel-types';
 import { PublishFalabellaDto } from './dto/publish-falabella.dto';
@@ -317,6 +318,18 @@ export class SyncController {
     })
     connectRipley(@Body() dto: ConnectRipleyDto, @Req() req) {
         return this.ecommerce.connect(scopeOf(req), 'ripley', { site: dto.site ?? '', token: dto.apiKey, label: dto.label });
+    }
+
+    @Post('intercorp/connect')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({
+        summary: 'Conecta una cuenta del Seller Center de Intercorp Retail (Plaza Vea, Oechsle, Promart…) a la tienda',
+        description: 'Intercorp no tiene API: Synkro entra con el correo y la contraseña del portal, los comprueba antes de guardarlos y guarda la contraseña cifrada (nunca se devuelve). Por ahora solo lee productos y pedidos. Una tienda admite hasta 3 cuentas.',
+    })
+    connectIntercorp(@Body() dto: ConnectIntercorpDto, @Req() req) {
+        return this.ecommerce.connect(scopeOf(req), 'intercorp', { site: dto.email, token: dto.password, label: dto.label });
     }
 
     @Get('ripley/categorias')

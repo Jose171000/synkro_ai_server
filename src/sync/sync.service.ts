@@ -101,6 +101,7 @@ const MARKETPLACE_NAMES: Record<string, string> = {
     woocommerce: 'WooCommerce',
     shopify: 'Shopify',
     ripley: 'Ripley',
+    intercorp: 'Intercorp',
 };
 const nombreCanal = (id: string) => MARKETPLACE_NAMES[id] ?? id;
 

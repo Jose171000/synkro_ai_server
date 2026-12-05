@@ -1,0 +1,145 @@
+# Integración con Intercorp Retail (Seller Center)
+
+> Estado: **fase 0 hecha (2026-12-05)**: se vieron las llamadas del portal con una cuenta real, solo lectura.
+> **Fases 1 a 3 programadas (2026-12-05), sin probar contra el portal desde el servidor**: conectar, importar productos y ventas.
+> Enviar stock y precio está apagado.
+
+## Lo que ya está hecho (fases 1 a 3)
+
+- Conectar: `POST /sync/intercorp/connect` con `{ email, password, label? }` (permiso `canales.conectar`). Se entra al portal para
+  comprobarlo; la contraseña se guarda cifrada en `accessToken`, el correo en `secrets.email`. La cuenta se identifica por el id de
+  vendedor (`sellers/status?email=`) y su nombre comercial (`sellers/{id}`); si el usuario no puede leer eso, por el `accountName`.
+- El token del portal vive en memoria (`IntercorpApiService`), se renueva solo y, ante un 401, se vuelve a entrar una vez.
+- **Sin variantes ni SKU del vendedor:** Intercorp solo tiene el UPC. Cada producto de Intercorp es un producto suelto en Synkro. Al
+  importar, el UPC se busca como `aiAttributes.ean` (o `gtin`) de los productos de la tienda y la fila toma ese SKU; si no hay, el UPC
+  hace de SKU (enlaza con un producto con ese SKU o crea uno en borrador). El UPC queda guardado como EAN del producto.
+- El enlace guarda el id del producto de Intercorp (`externalId`). Las líneas de los pedidos traen ese id, no el UPC: el SKU de Synkro
+  se toma del enlace antes de registrar la venta (`skusDeLineasIntercorp`).
+- Ventas: consulta periódica de los pedidos creados en los últimos 30 días (el portal no filtra por fecha de cambio) y el historial
+  por rango de creación. Estado común según la tabla de abajo; `payment-pending` no se pide.
+- Front (`your-companion-app`): tarjeta «Intercorp» en Canales, ventana para conectar con correo y contraseña e «Importar desde Intercorp».
+- Pruebas: `src/sync/intercorp/intercorp-mapping.spec.ts`.
+
+**Falta:** probar con la cuenta real desde el servidor, el envío de stock y precio (fase 4), publicar (fase 5, a la manera de
+Falabella), y que el usuario pueda poner o generar el UPC de un producto antes de publicarlo.
+
+## Qué es técnicamente
+
+Intercorp Retail (Plaza Vea, Oechsle, Cord Oechsle, Promart, Real Plaza Go, InkaFarma) **no publica una API para vendedores**.
+El portal `https://sellercenter.intercorpretail.pe/` es una aplicación propia (React con micro-frontends) que habla con su
+propio backend por HTTP + JSON. La conexión de Synkro usaría **esas mismas llamadas**, como el vendedor desde el navegador.
+
+* No es VTEX ni Mirakl, aunque los pedidos tienen **forma de pedido VTEX** (`items`, `clientProfileData`, `shippingData`,
+  `packageAttachment`, estados `handling`/`invoiced`…), porque por detrás las tiendas son VTEX.
+* Una sola cuenta de vendedor publica en varias tiendas a la vez; cada SKU trae su estado por tienda (`marketplaceStatus`).
+* Riesgo: Intercorp puede cambiar estas llamadas sin aviso. Hay que detectar los fallos y avisar, no romper en silencio.
+
+## Servidores
+
+| Para qué | Dirección base |
+|---|---|
+| Acceso (login y renovación) | `https://prd.api.sellercenter.pe/sellercenter` |
+| Productos, pedidos, categorías, precios (el principal) | `https://inretail.mysellercenter.com/sellercenter/api/v1` |
+| Datos maestros (GraphQL: estados, tiendas, árbol de categorías, especificaciones, marcas) | `https://prd.api.back.mp.sellercenter.pe/master-data/v1/graphql` (y `/v2/graphql`), `https://prd.api.mp.sellercenter.pe/master-data/v1/graphql` |
+| Servicios de producto (cargas masivas, PIM) | `https://prd.api.mp.sellercenter.pe/seller-product-service/v1` |
+| Pedidos masivos | `https://prd.api.mp.sellercenter.pe/service-sales-order/v1` |
+| Reportes (resúmenes) | `https://prd.api.mp.sellercenter.pe/seller-report-service/v1` |
+| Liquidaciones | `…/get-payment-service/v1` |
+| Subida de imágenes | `https://us-central1-pe-gcp-marketplace-01.cloudfunctions.net/fun-prod-upload-image/v1/image/upload` |
+
+## Acceso
+
+* **Login:** `POST {acceso}/security/v1/login`, cuerpo `{ email, password }`, cabecera `apiKey: <clave fija del portal>` (está en el
+  código público del portal). Devuelve `data.accessToken`, `data.refreshToken`, `data.expiresIn`.
+* **Sin captcha ni código por SMS/correo** en el login con correo y contraseña. Hay otra opción "Iniciar sesión con Office 365" (Auth0):
+  esa no se puede automatizar; si un cliente entra así, tendría que crear un usuario con contraseña.
+* **Duración:** el token dura **86 400 s (24 h)**.
+* **Renovar:** `POST {acceso}/security/v1/token/refresh`, cuerpo `{ refreshToken }`, misma cabecera `apiKey`. Devuelve token nuevo.
+* Todas las demás llamadas: `Authorization: Bearer <accessToken>`. Algunas mandan además `X-Operation-Type` (registro interno de
+  Intercorp; parece opcional) y `Accept-Language: es-ES`.
+* Un 401 significa sesión vencida: renovar y, si falla, volver a iniciar sesión con la contraseña guardada (cifrada).
+
+**Decisión:** guardar correo + contraseña cifrados (`CredentialsEncryptionService`) y el refresh token; renovar antes de que venza.
+Recomendar al cliente un **usuario aparte para Synkro** (el portal permite agregar usuarios a la cuenta), así cambiar su propia
+contraseña no rompe la conexión y en los registros de Intercorp se distingue lo que hizo Synkro.
+
+## Llamadas vistas (lectura, probadas)
+
+| Para qué | Llamada | Notas |
+|---|---|---|
+| Lista de productos | `GET {main}/products?from=0&size=10&sortBy=id&sortOrder=desc&text=&status=&marketplaces=&categoryId=&accountName=&brandId=&fromDate=&toDate=` | paginado con `from`/`size`; devuelve un arreglo |
+| Detalle de un producto | `GET {main}/products/{id}` | |
+| Resumen de productos | `GET {report}/product` | aprobados, rechazados, pendientes, total, obsoletos |
+| Árbol de categorías | `GET {main}/categories/tree` y GraphQL `GetMasterData` (`categoriesTree`) | IDs de texto (p. ej. `O_S34kFl3Ha9HJpS9FtF`) y `namePath` |
+| Atributos de una categoría | GraphQL `GetSpecification` | |
+| Marcas | GraphQL `GetBrand`; `GET /brands` | |
+| Tiendas de Intercorp | GraphQL `GetMasterData` → `ecommerce` | `plazavea`, `oechsle`, `cord_oechsle`, `promart`, `realplaza`, `fp-inkafarma` |
+| Lista de pedidos | `GET {main}/orders?from=0&size=10&sortOrder=desc&sortBy=creationDate&text=&status=&marketplaces=&accountName=&tags=&fromDate=AAAA-MM-DD&toDate=AAAA-MM-DD&mustNotHaveStatus=payment-pending&paymentProof=` | **por defecto solo 30 días**: hay que pasar el rango |
+| Estados de pedido | GraphQL `GetOrderStatus` | código + nombre en español |
+| Resumen del mes | `GET {report}/order/monthly-report?email=…` | |
+
+### Producto (lo que trae)
+
+`id`, `name`, `description` (HTML), `brand {id,name}`, `category {id,name,namePath}`, `accountName` (el vendedor),
+`marketplaces[]`, `status`, `productSpecifications[]` (atributos: `name`, `isRequired`, tipo `Combo/Radio/Texto/Número`, valores) y
+`skus[]` con: `id`, `skuName`, `upc` (EAN), `images[].imageUrl`, `skuSpecifications[]` (variantes), `status`,
+`inventory {totalQuantity, reservedQuantity}`, `price {listPrice, price, priceValidFrom, priceValidUntil}`,
+`dimension {height, length, width, weight}` (peso en gramos) y `marketplaceStatus[]` (aprobado o no **por tienda**).
+
+**No hay un "SKU del vendedor" aparte:** el ID del SKU lo pone Intercorp. Para enlazar con Synkro sirven el `upc` (EAN) o el nombre;
+hay que ver si el vendedor puede poner su propio código en algún campo.
+
+### Pedido (lo que trae)
+
+`id` (p. ej. `v18349623plzv-02`), `creationDate`, `updateDate`, `status`, `value`, `totals[]` (ítems, descuentos, envío),
+`items[]` (`id` = SKU, `productId`, `name`, `quantity`, `price`, `commission`), `clientProfileData` (nombre, documento, correo,
+teléfono), `shippingData` (dirección, `selectedDeliveryChannel`: despacho o recojo en tienda, `deliveryCompany`, fecha estimada),
+`packageAttachment.packages[]` (courier, número de seguimiento, factura, etiqueta PDF), `marketplace` (en qué tienda se vendió),
+`updateHistory[]` (cada cambio de estado con fecha) y `paymentMethod`.
+
+Estados vistos: `payment-pending` → `ready-for-handling` → `handling` (Para envío) → `invoiced` (Enviada) → `delivered`
+(Entregada) / `pending-withdrawal` → `retired` (retirado en tienda); además `canceled`, `in-annulment`, `in-return`.
+
+Traducción al estado común de Synkro: `ready-for-handling`/`handling` → pendiente; `invoiced` → enviado;
+`delivered`/`pending-withdrawal`/`retired` → entregado; `canceled`/`in-annulment` → cancelado; `in-return` → devuelto.
+`payment-pending` se ignora (el portal también lo oculta).
+
+## Llamadas de escritura (leídas del código, **no probadas**)
+
+| Para qué | Llamada |
+|---|---|
+| Crear producto | `POST {main}/products` (JSON con la misma forma que el detalle) |
+| Editar producto | `PUT {main}/products` y `PUT {main}/products/{id}` |
+| Cambiar precio de un SKU | `PUT {main}/sku/{skuId}/prices` |
+| Stock | **Por confirmar.** Solo se vio la carga masiva por archivo (`GET …/massive/inventories/file-template`, `POST {product-service}/product-inventory/process-file`). Puede que también vaya dentro de la edición del producto. |
+| Precios masivos | `POST {product-service}/product-price/process-file` |
+| Subir imagen | `POST …/v1/image/upload` (con un token fijo del portal) |
+| Borrar SKU/producto | `/sku/delete`, `/skus/delete`, `/products/delete` |
+| Empezar a preparar un pedido | `POST {main}/orders/{id}/start-handling` |
+| Facturar / despachar | `POST {main}/orders/{id}/invoice` (JSON de factura) |
+| Confirmar entrega | `PUT {main}/orders/{id}/invoice/{factura}/tracking` |
+| Evidencias de entrega | `{main}/orders/{id}/invoice/{factura}/documents` |
+| Promociones | `/product-promotion`, `/product-promotion/validate`, `/product-promotion/save` |
+
+Cada una se prueba con un producto o pedido de prueba y **con el OK del dueño**, antes de usarla en Synkro.
+
+## Plan (mismo molde que Ripley)
+
+`MarketplaceConnection` con `marketplace = 'intercorp'`, credenciales cifradas, hasta 3 cuentas por tienda y los permisos de siempre.
+
+1. **Conectar**: correo + contraseña → login → se guarda cifrado; renovación automática del token. Solo lectura.
+2. **Importar productos** (lista paginada) con descripción, marca, atributos, medidas, categoría, fotos y variantes; enlazar por EAN.
+3. **Ventas**: consultar `/orders` cada 5 min por fecha de actualización, guardar en `marketplace_orders`, traducir estados,
+   descontar stock y avisar. Idempotente.
+4. **Precio y stock hacia Intercorp**: apagado (`INTERCORP_PUSH_ENABLED`) hasta probar con un producto real.
+5. **Publicar productos nuevos**: categoría y atributos con la IA (árbol + `GetSpecification`), subir imágenes, `POST /products`.
+6. **Pedidos**: preparar, facturar y confirmar entrega desde Synkro, si el cliente lo quiere.
+
+Las fases 1 a 3 son de solo lectura.
+
+## Preguntas abiertas
+
+1. ¿El dueño o los clientes entran con Office 365? (Esa forma no se puede automatizar.)
+2. ¿Revisaste el contrato de vendedor por si prohíbe el acceso automatizado?
+3. ¿Cómo cambia hoy el stock el vendedor: uno por uno en el portal o por Excel?
+4. ¿Hay un producto de prueba en la cuenta para probar precio y stock?
