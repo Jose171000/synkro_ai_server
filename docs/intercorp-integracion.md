@@ -17,6 +17,12 @@
   se toma del enlace antes de registrar la venta (`skusDeLineasIntercorp`).
 - Ventas: consulta periódica de los pedidos creados en los últimos 30 días (el portal no filtra por fecha de cambio) y el historial
   por rango de creación. Estado común según la tabla de abajo; `payment-pending` no se pide.
+- **Relacionar antes de importar** (pedido del dueño): «Importar desde Intercorp» abre una ventana con cada producto de Intercorp y su
+  producto de Synkro. Synkro sugiere hasta 3 (`relaciones-intercorp.ts`: mismo UPC/EAN/SKU = seguro; mismo código de modelo; palabras
+  del nombre; el color separa variantes; el precio desempata) y deja elegidas las seguras (≥ 0,6 y claramente mejores que la segunda;
+  un producto de Synkro no se elige para dos). Cada fila: elegir sugerencia, buscar otro SKU, crear nuevo o no importar. Plantilla
+  Excel prellenada (`GET/POST /sync/intercorp/relaciones/plantilla`) para hacerlo en masa en la misma ventana. Si queda alguno sin
+  decidir, un aviso dice que se creará nuevo y no se sincronizará con ningún producto. La importación recibe `relacionesIntercorp`.
 - Front (`your-companion-app`): tarjeta «Intercorp» en Canales, ventana para conectar con correo y contraseña e «Importar desde Intercorp».
 - Pruebas: `src/sync/intercorp/intercorp-mapping.spec.ts`.
 
