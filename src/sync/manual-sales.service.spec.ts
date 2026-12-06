@@ -81,7 +81,7 @@ describe('registro de ventas de canales no conectados', () => {
 
     it('el buscador encuentra por SKU o por nombre y devuelve lo necesario para elegir', async () => {
         const { servicio } = construir();
-        const qb: any = { where: () => qb, andWhere: () => qb, orderBy: () => qb, addOrderBy: () => qb, setParameter: () => qb, take: () => qb,
+        const qb: any = { leftJoinAndSelect: () => qb, where: () => qb, andWhere: () => qb, orderBy: () => qb, addOrderBy: () => qb, setParameter: () => qb, take: () => qb,
             getMany: async () => [{ sku: 'ALM-01', name: 'Almohada', price: '79.90', stock: 9, variantValues: { Tamaño: 'King' }, images: [{ url: 'http://x/a.jpg' }] }] };
         (servicio as any).products.createQueryBuilder = () => qb;
         expect(await servicio.buscarProductos(scope, 'alm')).toEqual([{ sku: 'ALM-01', name: 'Almohada', variant: 'Tamaño: King', price: 79.9, stock: 9, imageUrl: 'http://x/a.jpg' }]);
