@@ -200,6 +200,12 @@ Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ total
 - **Categoría (2026-12-06):** igual que Falabella y Ripley: 8 candidatas por vectores, la IA elige, una segunda consulta la verifica
   (`elegirCategoriaVerificada`) y, si ninguna encaja, busca 12 más por vectores con las palabras que propone la IA. Si ninguna convence
   no se asigna. Si a algunas categorías les falta el vector (importación cortada), se completan en segundo plano.
+- **Atributos guardados (2026-12-06):** `IntercorpAtributosService` guarda cada categoría usada en `marketplace_categories.channelData`
+  (atributos con sus valores e ids, tiendas donde se vende, huella y hora de revisión). Lo guardado se usa al instante (IA y vista previa);
+  si la última revisión tiene más de 10 minutos, se compara con Intercorp en segundo plano y solo se actualiza si la huella cambió. Solo
+  la primera vez de una categoría se espera la consulta. Las marcas encontradas se recuerdan un día.
+- **Listas largas:** como Ripley, cada lista cerrada lleva `listCode: intercorp:<id>`; la IA recibe la lista completa (hasta 300) o los
+  40 valores más parecidos al producto, y lo que escribe se lleva al valor exacto de la lista completa (`ajustarAtributosDeRipley`).
 - **IA:** reglas propias (`marketplace.constants.ts`: título en tipo título, color al final, «GENÉRICO»); la descripción es la ficha
   HTML general (`descriptionHtml`). Se guarda en `aiAttributes.intercorp` (name, brand), `aiAttributes.intercorp_attributes` y
   `marketplaceIds.intercorp_category_id`. «Preparar para Intercorp»: `POST /products/:id/prepare-intercorp`.

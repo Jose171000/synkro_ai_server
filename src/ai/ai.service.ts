@@ -251,6 +251,16 @@ export class AiService {
             [enriquecido.name, enriquecido.titulo, vision?.productType, ...(vision?.keywords ?? [])],
           );
         }
+
+        // Intercorp: igual que Ripley. Sus listas cerradas (algunas, como «Tipo de producto», con miles de valores) van completas si
+        // son cortas o con los valores más parecidos al producto si son largas; las listas salen de lo guardado de la categoría.
+        if (marketplace === 'intercorp' && categoryRequirements['intercorp']?.length) {
+          const listas = await this.channelAttributes.listasDeIntercorp(String(categoryId));
+          categoryRequirements['intercorp'] = conOpcionesParaLaIa(
+            categoryRequirements['intercorp'], listas,
+            [enriquecido.name, enriquecido.titulo, vision?.productType, ...(vision?.keywords ?? [])],
+          );
+        }
       }
 
     } catch (error) {
@@ -291,6 +301,16 @@ export class AiService {
         finalJson.ripley.attributes = ajuste.atributos;
         if (Object.keys(ajuste.ajustados).length) console.log('[AiService] Ripley: valores llevados a su lista:', JSON.stringify(ajuste.ajustados));
         if (ajuste.invalidos.length) console.warn('[AiService] Ripley: sin equivalente en su lista, quedan como faltantes:', ajuste.invalidos.join(', '));
+      }
+
+      // Intercorp: lo mismo, contra la lista COMPLETA de cada atributo (no solo los candidatos que vio la IA).
+      const atributosIntercorp = finalJson?.intercorp?.attributes;
+      const categoriaIntercorp = catJson['intercorp_category_id'];
+      if (atributosIntercorp && categoriaIntercorp && categoryRequirements['intercorp']?.length) {
+        const listas = await this.channelAttributes.listasDeIntercorp(String(categoriaIntercorp));
+        const ajuste = ajustarAtributosDeRipley(atributosIntercorp, categoryRequirements['intercorp'], listas);
+        finalJson.intercorp.attributes = ajuste.atributos;
+        if (ajuste.invalidos.length) console.warn('[AiService] Intercorp: sin equivalente en su lista, quedan como faltantes:', ajuste.invalidos.join(', '));
       }
 
       // Lo que la IA estimó (solo en modo masivo) se anota aparte y se quita de los atributos.

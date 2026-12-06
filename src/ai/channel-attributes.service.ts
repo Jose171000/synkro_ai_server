@@ -1,5 +1,6 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { IntercorpApiService } from '../sync/intercorp/intercorp-api.service';
+import { IntercorpAtributosService } from '../sync/intercorp/intercorp-atributos.service';
 import { atributosParaLaIa } from '../sync/intercorp/producto-intercorp';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
@@ -91,7 +92,13 @@ export class ChannelAttributesService {
         @InjectRepository(MarketplaceValueList)
         private readonly valueLists: Repository<MarketplaceValueList>,
         @Optional() private readonly intercorp?: IntercorpApiService,
+        @Optional() private readonly intercorpAtributos?: IntercorpAtributosService,
     ) { }
+
+    /** Las listas de valores de una categoría de Intercorp (por código `intercorp:<id>`), ya guardadas. */
+    async listasDeIntercorp(categoryId: string): Promise<Map<string, string[]>> {
+        return (await this.intercorpAtributos?.listas(categoryId).catch(() => null)) ?? new Map();
+    }
 
     /** Las listas cerradas de valores de Ripley (colores, tipos de producto…) que piden los atributos de una categoría. */
     async listasDeRipley(codigos: string[]): Promise<Map<string, string[]>> {
@@ -188,6 +195,15 @@ export class ChannelAttributesService {
             });
         } catch (error: any) {
             this.logger.warn(`No se pudo leer lo aprendido de ${marketplace}/${categoryId}: ${error?.message}`);
+        }
+
+        // Intercorp: lo guardado se usa al instante y se compara con Intercorp en segundo plano (IntercorpAtributosService);
+        // solo la primera vez de una categoría se espera la consulta.
+        if (marketplace === 'intercorp' && this.intercorpAtributos) {
+            const datos = await this.intercorpAtributos.obtener(categoryId, userId);
+            if (!datos) return null;
+            if (guardada) await this.aprenderPalabras(guardada, contexto);
+            return this.paraElCanal(marketplace, atributosParaLaIa(datos.atributos) as CategoryAttribute[], opciones.todos);
         }
 
         const aprendidos = guardada?.requiredAttributes?.length ? guardada.requiredAttributes : null;

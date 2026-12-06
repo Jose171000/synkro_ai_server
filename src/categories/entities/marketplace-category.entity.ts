@@ -40,6 +40,11 @@ export class MarketplaceCategory {
     @Column({ type: 'jsonb', nullable: true })
     requiredAttributes: CategoryAttribute[];
 
+    // Lo que el canal pide de la categoría tal cual lo da (Intercorp: atributos con sus valores e ids, tiendas, huella y hora de la
+    // última revisión). No se lee por defecto: puede ser grande.
+    @Column({ type: 'jsonb', nullable: true, select: false })
+    channelData?: Record<string, any> | null;
+
     // Semantic embedding vector — 1536 dimensions (text-embedding-3-small)
     // Stored as 'text' in TypeORM (TypeORM rejects 'vector' via its internal type whitelist).
     // The raw SQL queries in VectorSearchService cast to ::vector so pgvector operators

@@ -1,3 +1,4 @@
+import { createHash } from 'crypto';
 import type { AtributoIntercorp, CategoriaIntercorp } from './intercorp-api.service';
 
 /**
@@ -211,6 +212,8 @@ export function atributosParaLaIa(lista: AtributoIntercorp[]) {
         const opciones = cerrada ? a.valores.map((v) => v.value).filter(Boolean) : [];
         return {
             name: a.name,
+            // Con su código, la IA recibe la lista completa si es corta o los valores más parecidos al producto si es larga (como Ripley).
+            ...(cerrada ? { listCode: `intercorp:${a.id}` } : {}),
             description: cerrada
                 ? `${a.name} (elige un valor de la lista${opciones.length > MAX_OPCIONES_INTERCORP ? '; la lista es más larga, usa el valor exacto más cercano' : ''})`
                 : a.tipo === 'Número' ? `${a.name} (solo el número, sin unidad)` : a.name,
@@ -220,4 +223,32 @@ export function atributosParaLaIa(lista: AtributoIntercorp[]) {
             ...(a.tipo === 'Número' ? { valueType: 'number' } : {}),
         };
     });
+}
+
+export type TiendaIntercorp = { id: string; name: string; code: string; accountName: string };
+
+/** Lo que se guarda de una categoría de Intercorp (marketplace_categories.channelData). */
+export interface CategoriaGuardadaIntercorp {
+    atributos: AtributoIntercorp[];
+    tiendas: TiendaIntercorp[];
+    /** Huella de lo que pide Intercorp: si no cambia, no hay nada que actualizar. */
+    firma: string;
+    revisadaEn: string;
+}
+
+/** Sin la copia de la lista de valores dentro de `crudo` (ya está en `valores`): ocupa la mitad. */
+export function paraGuardarIntercorp(lista: AtributoIntercorp[]): AtributoIntercorp[] {
+    return lista.map((a) => {
+        const { specificationFieldValues: _repetida, ...crudo } = (a.crudo ?? {}) as Record<string, any>;
+        return { ...a, crudo };
+    });
+}
+
+/** Huella de los atributos (nombre, obligatorio, tipo y valores con su id) y de las tiendas; no depende del orden. */
+export function firmaDeCategoriaIntercorp(lista: AtributoIntercorp[], tiendas: TiendaIntercorp[]): string {
+    const atributos = [...lista]
+        .map((a) => [a.id, a.name, a.isRequired, a.isStockKeepingUnit, a.tipo, [...a.valores].map((v) => `${v.fieldValueId}=${v.value}`).sort()])
+        .sort((x, y) => String(x[0]).localeCompare(String(y[0])));
+    const lugares = tiendas.map((t) => `${t.id}|${t.accountName}`).sort();
+    return createHash('sha256').update(JSON.stringify({ atributos, lugares })).digest('hex');
 }

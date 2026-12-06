@@ -7,6 +7,7 @@ import { SyncScope, SyncService } from '../sync.service';
 import { EcommerceSyncService } from '../channels/ecommerce-sync.service';
 import { preciosParaCanal } from '../precios-por-canal';
 import { AtributoIntercorp, CategoriaIntercorp, IntercorpApiService } from './intercorp-api.service';
+import { IntercorpAtributosService } from './intercorp-atributos.service';
 import { armarProductoIntercorp, DatosParaIntercorp, upcInterno } from './producto-intercorp';
 
 /** Enviar productos a Intercorp está apagado hasta probarlo con la cuenta real. Se enciende con INTERCORP_PUBLISH_ENABLED=true. */
@@ -45,11 +46,14 @@ export interface VistaPreviaIntercorp {
 @Injectable()
 export class IntercorpPublicacionService {
     private readonly logger = new Logger('IntercorpPublicacion');
+    /** Marcas ya encontradas en Intercorp (por nombre): en una carga masiva no se busca la misma marca en cada producto. */
+    private readonly marcasVistas = new Map<string, { marca: { id: string; name: string }; hasta: number }>();
 
     constructor(
         private readonly sync: SyncService,
         private readonly ecommerce: EcommerceSyncService,
         private readonly api: IntercorpApiService,
+        private readonly atributosGuardados: IntercorpAtributosService,
         @InjectRepository(Product) private readonly products: Repository<Product>,
         @InjectRepository(ListingLink) private readonly links: Repository<ListingLink>,
     ) {}
@@ -89,7 +93,11 @@ export class IntercorpPublicacionService {
         let tiendas: { id: string; name: string; code: string; accountName: string }[] = [];
         if (categoria) {
             try {
-                [atributos, tiendas] = await Promise.all([this.api.atributosDeCategoria(auth, categoria.id), this.api.tiendasDeCategoria(auth, categoria.id)]);
+                // Lo guardado de la categoría (al instante); se compara con Intercorp en segundo plano.
+                const guardada = await this.atributosGuardados.obtener(categoria.id, scope.userId);
+                if (!guardada) throw new Error('Intercorp no respondió');
+                atributos = guardada.atributos;
+                tiendas = guardada.tiendas;
             } catch (error: any) {
                 errores.push(`No se pudo leer la categoría en Intercorp: ${error?.message}`);
             }
@@ -99,8 +107,13 @@ export class IntercorpPublicacionService {
         const nombreMarca = texto(propios.brand) || texto(a.brand) || 'GENÉRICO';
         let marca: { id: string; name: string } | null = null;
         try {
-            const encontradas = await this.api.marcas(auth, nombreMarca.slice(0, 40));
-            marca = encontradas.find((m) => normal(m.name) === normal(nombreMarca)) ?? null;
+            const vista = this.marcasVistas.get(normal(nombreMarca));
+            if (vista && vista.hasta > Date.now()) marca = vista.marca;
+            else {
+                const encontradas = await this.api.marcas(auth, nombreMarca.slice(0, 40));
+                marca = encontradas.find((m) => normal(m.name) === normal(nombreMarca)) ?? null;
+                if (marca) this.marcasVistas.set(normal(nombreMarca), { marca, hasta: Date.now() + 24 * 3600 * 1000 });
+            }
             if (!marca) errores.push(`La marca «${nombreMarca}» no existe en Intercorp. Usa una que exista (o «GENÉRICO») o pide a Intercorp que la cree.`);
         } catch (error: any) {
             errores.push(`No se pudo comprobar la marca en Intercorp: ${error?.message}`);
