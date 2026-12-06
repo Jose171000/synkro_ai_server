@@ -75,3 +75,33 @@ describe('Mercado Libre: la categoría se comprueba antes de usarla', () => {
         expect(r.motivo).toContain('comedero');
     });
 });
+
+describe('Intercorp: categoría por vectores y verificada, como Falabella y Ripley', () => {
+    it('busca candidatas por vectores, la elección pasa por la verificación y, si no encaja, busca más por vectores', async () => {
+        const busqueda: any = {
+            findSimilarCategories: jest.fn(async (_v: any, _canal: string, n: number) =>
+                n === 12 ? [{ categoryId: 'IC-PARLANTES', name: 'Tecnología/Audio/Parlantes', requiredAttributes: [] }] : [{ categoryId: 'IC-AUDIFONOS', name: 'Tecnología/Audio/Audífonos', requiredAttributes: [] }]),
+        };
+        const semilla: any = { generateEmbedding: jest.fn(async () => [0.1]) };
+        const canales: any = { credencialesDe: jest.fn(async () => null), requisitos: jest.fn(async () => []) };
+        const importar = { asegurarImportadas: jest.fn(async () => undefined) };
+        const service = new AiService(busqueda, semilla, { analyze: jest.fn(async () => null) } as any, canales, { asegurarImportadas: jest.fn() } as any, undefined, importar as any);
+        (service as any).openai = { chat: { completions: { create: jest.fn(async () => ({ choices: [{ message: { content: JSON.stringify({ intercorp_category_id: 'IC-AUDIFONOS', intercorp: { name: 'Parlante', description: 'x', attributes: {} } }) } }] })) } } };
+        const verificada = jest.spyOn(service, 'elegirCategoriaVerificada').mockImplementation(async (canal, _n, _d, candidatas, op: any) => {
+            expect(canal).toBe('intercorp');
+            expect(candidatas.map((c) => c.categoryId)).toEqual(['IC-AUDIFONOS']);
+            expect(op.preferida).toBe('IC-AUDIFONOS');
+            const mas = await op.buscarMas(['parlante bluetooth']);
+            return { id: mas[0].categoryId, confianza: 'alta', ruta: mas[0].name };
+        });
+
+        const r = await service.generateProductContent({ name: 'Parlante bluetooth', description: 'parlante', targetMarketplaces: ['intercorp'], userId: 'u1' });
+
+        expect(importar.asegurarImportadas).toHaveBeenCalledWith('u1');
+        expect(verificada).toHaveBeenCalled();
+        expect(busqueda.findSimilarCategories.mock.calls.map((c: any[]) => [c[1], c[2]])).toEqual([['intercorp', 8], ['intercorp', 12]]);
+        expect(r.categorizedAs.intercorp_category_id).toBe('IC-PARLANTES');
+        expect(r.categoryChecks.intercorp).toMatchObject({ id: 'IC-PARLANTES', confianza: 'alta' });
+        expect(canales.requisitos).toHaveBeenCalledWith('intercorp', 'IC-PARLANTES', 'u1', expect.anything());
+    });
+});

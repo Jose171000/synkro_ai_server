@@ -192,6 +192,26 @@ export class AiService {
         else delete catJson['ripley_category_id'];
       }
 
+      // Intercorp: igual que Falabella y Ripley. Candidatas por vectores, elección verificada con una segunda consulta y, si ninguna
+      // encaja, una nueva búsqueda por vectores con las palabras que propone la IA (sus categorías están todas guardadas con vector).
+      if (sinElegir.map(m => m.toLowerCase()).includes('intercorp')) {
+        const r = await this.elegirCategoriaVerificada('intercorp', enriquecido.name, enriquecido.description, categoriesPerMarketplace['intercorp'] ?? [], {
+          vision,
+          preferida: catJson['intercorp_category_id'] ? String(catJson['intercorp_category_id']) : null,
+          buscarMas: async (palabras) => {
+            const texto = [...palabras, enriquecido.titulo].filter(Boolean).join(' ');
+            if (!texto.trim()) return [];
+            const mas = await this.vectorSearchService.findSimilarCategories(await this.categorySeederService.generateEmbedding(texto), 'intercorp', 12);
+            // Las nuevas también sirven para leer sus atributos si se elige una de ellas.
+            categoriesPerMarketplace['intercorp'] = [...(categoriesPerMarketplace['intercorp'] ?? []), ...mas];
+            return mas;
+          },
+        });
+        categoryChecks['intercorp'] = r;
+        if (r.id) catJson['intercorp_category_id'] = r.id;
+        else delete catJson['intercorp_category_id'];
+      }
+
       // Step 4: Extract requiredAttributes from the matched category objects (already in memory)
       dto.targetMarketplaces.forEach(marketplace => {
         const electedId = catJson[`${marketplace.toLowerCase()}_category_id`];

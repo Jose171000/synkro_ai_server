@@ -197,6 +197,9 @@ Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ total
 - **Categorías:** `IntercorpCategoryImportService` guarda las 1.373 categorías activas con vector (`POST /categories/intercorp/import`,
   y solo la primera vez que la IA las necesita). Los atributos de cada categoría se piden a Intercorp al usarla y se guardan 30 días
   (`ChannelAttributesService.consultarAlCanal`, rama `intercorp`).
+- **Categoría (2026-12-06):** igual que Falabella y Ripley: 8 candidatas por vectores, la IA elige, una segunda consulta la verifica
+  (`elegirCategoriaVerificada`) y, si ninguna encaja, busca 12 más por vectores con las palabras que propone la IA. Si ninguna convence
+  no se asigna. Si a algunas categorías les falta el vector (importación cortada), se completan en segundo plano.
 - **IA:** reglas propias (`marketplace.constants.ts`: título en tipo título, color al final, «GENÉRICO»); la descripción es la ficha
   HTML general (`descriptionHtml`). Se guarda en `aiAttributes.intercorp` (name, brand), `aiAttributes.intercorp_attributes` y
   `marketplaceIds.intercorp_category_id`. «Preparar para Intercorp»: `POST /products/:id/prepare-intercorp`.

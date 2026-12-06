@@ -45,9 +45,14 @@ export class IntercorpCategoryImportService {
      */
     async asegurarImportadas(userId: string): Promise<void> {
         try {
-            const [{ n }] = await this.categoryRepository.query(`SELECT COUNT(*)::int AS n FROM marketplace_categories WHERE marketplace = 'intercorp' AND embedding IS NOT NULL`);
-            if (n > 0 || this.importando) return;
-            await this.importar(userId);
+            const [{ n, sin }] = await this.categoryRepository.query(
+                `SELECT COUNT(embedding)::int AS n, (COUNT(*) - COUNT(embedding))::int AS sin FROM marketplace_categories WHERE marketplace = 'intercorp'`,
+            );
+            if (this.importando) return;
+            // Sin ninguna con vector, se espera (la IA no tendría dónde buscar). Si solo faltan algunas (una importación que se cortó),
+            // se completan en segundo plano: la búsqueda ya funciona con las demás.
+            if (n === 0) await this.importar(userId);
+            else if (sin > 0) void this.importar(userId).catch((e) => this.logger.warn(`No se completaron los vectores de Intercorp: ${e?.message}`));
         } catch (error: any) {
             this.logger.warn(`No se pudieron traer las categorías de Intercorp: ${error?.message}`);
         }
