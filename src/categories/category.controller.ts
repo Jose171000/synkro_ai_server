@@ -18,6 +18,7 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { UserRole } from '../users/user-role';
 import { FalabellaCategoryImportService } from './falabella-category-import.service';
 import { RipleyCategoryImportService } from './ripley-category-import.service';
+import { IntercorpCategoryImportService } from './intercorp-category-import.service';
 import { RipleyMarcasService } from '../sync/ripley/ripley-marcas.service';
 import { CategorySeederService } from './category-seeder.service';
 import { AddCategoryDto } from './dto/add-category.dto';
@@ -34,6 +35,7 @@ export class CategoryController {
     constructor(
         private readonly falabellaImport: FalabellaCategoryImportService,
         private readonly ripleyImport: RipleyCategoryImportService,
+        private readonly intercorpImport: IntercorpCategoryImportService,
         private readonly ripleyMarcas: RipleyMarcasService,
         private readonly categorySeederService: CategorySeederService,
         @InjectRepository(MarketplaceCategory)
@@ -75,6 +77,16 @@ export class CategoryController {
     })
     importRipleyCategories(@Req() req) {
         return this.ripleyImport.importar(req.user.id);
+    }
+
+    @Post('intercorp/import')
+    @Roles(UserRole.ADMIN)
+    @ApiOperation({
+        summary: 'Trae las categorías de Intercorp (Plaza Vea, Oechsle, Promart…) para que la IA pueda elegirlas',
+        description: 'Solo lectura contra Intercorp. Guarda cada categoría final activa con su ruta y su vector. Los atributos se piden a Intercorp la primera vez que se usan. Se puede repetir.',
+    })
+    importIntercorpCategories(@Req() req) {
+        return this.intercorpImport.importar(req.user.id);
     }
 
     @Post()

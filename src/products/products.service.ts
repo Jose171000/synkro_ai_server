@@ -754,7 +754,8 @@ export class ProductsService {
     applyAiContent(product: Product, aiContent: any): void {
         const listings = aiContent?.generatedListings ?? aiContent ?? {};
         // El título de Ripley va en mayúsculas y con sus propias reglas: no debe ser el título general del producto.
-        const primero = Object.entries(listings).find(([canal]) => canal !== 'ripley')?.[1] as any;
+        // Intercorp tampoco: sus atributos son los de su categoría y no deben pasar a ser los generales del producto.
+        const primero = Object.entries(listings).find(([canal]) => canal !== 'ripley' && canal !== 'intercorp')?.[1] as any;
 
         if (primero) {
             // Falabella nombra el título como `name`.
@@ -810,6 +811,18 @@ export class ProductsService {
                 ...(Object.keys(delRipley).length ? { ripley_attributes: delRipley } : {}),
                 ...(Object.keys(propios).length ? { ripley: propios } : {}),
             };
+        }
+        // Intercorp: su título, su marca y los atributos de su categoría se guardan aparte (la descripción es la ficha HTML general).
+        const intercorp = (listings as any).intercorp;
+        if (intercorp) {
+            const delIntercorp = completos(intercorp.attributes);
+            const propios = completos({ name: intercorp.name, brand: intercorp.brand });
+            product.aiAttributes = {
+                ...((product.aiAttributes as any) || {}),
+                ...(Object.keys(delIntercorp).length ? { intercorp_attributes: delIntercorp } : {}),
+                ...(Object.keys(propios).length ? { intercorp: propios } : {}),
+            };
+            if (!primero && !product.aiTitle && intercorp.name) product.aiTitle = intercorp.name;
         }
         const delFalabella = completos((listings as any).falabella?.attributes);
         if (Object.keys(delFalabella).length) {

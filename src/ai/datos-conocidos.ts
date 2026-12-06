@@ -17,7 +17,7 @@ const claveSimple = (k: string) => k.toLowerCase().replace(/[^a-z0-9_]/g, '');
 export function datosConocidos(atributos: Record<string, any> | null | undefined, extra: Record<string, number | string | null | undefined> = {}): Record<string, string> {
     const salida: Record<string, string> = {};
     for (const [k, v] of Object.entries({ ...(atributos ?? {}), ...extra })) {
-        if (k.startsWith('_') || /(_attributes|_ia)$/.test(k) || /^(ripley|mercadolibre|falabella|amazon|shopify)/i.test(k)) continue;
+        if (k.startsWith('_') || /(_attributes|_ia)$/.test(k) || /^(ripley|intercorp|mercadolibre|falabella|amazon|shopify)/i.test(k)) continue;
         if (IGNORAR.has(claveSimple(k))) continue;
         if (v === null || v === undefined || typeof v === 'object') continue;
         const texto = String(v).trim();

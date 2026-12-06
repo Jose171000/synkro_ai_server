@@ -78,7 +78,7 @@ export function resumenDeContenido(c: ContenidoDeCanal) {
 }
 
 /** Nombres que un atributo de canal no puede usar: son datos internos del producto o tienen su propio campo. */
-const RESERVADOS = new Set(['brand', 'marca', 'descriptionHtml', 'vision', 'estimated', 'ripley', 'ripley_attributes', 'mercadolibre_attributes',
+const RESERVADOS = new Set(['brand', 'marca', 'descriptionHtml', 'vision', 'estimated', 'ripley', 'ripley_attributes', 'intercorp', 'intercorp_attributes', 'mercadolibre_attributes',
     'packageWidth', 'packageLength', 'packageHeight', 'packageWeight', 'falabella_category_id', 'mercadolibre_category_id'].map(claveDeAtributo));
 
 /**

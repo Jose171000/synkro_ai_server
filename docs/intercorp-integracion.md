@@ -149,3 +149,45 @@ Las fases 1 a 3 son de solo lectura.
 2. ¿Revisaste el contrato de vendedor por si prohíbe el acceso automatizado?
 3. ¿Cómo cambia hoy el stock el vendedor: uno por uno en el portal o por Excel?
 4. ¿Hay un producto de prueba en la cuenta para probar precio y stock?
+
+## Crear productos (reconocimiento 2026-12-05, solo lectura)
+
+Leído del código del portal y probado solo con consultas de lectura. **Ninguna escritura se ha probado todavía.**
+
+### Consultas (probadas)
+
+| Para qué | Llamada |
+|---|---|
+| Árbol de categorías (1.431 KB; 4.652 hojas, 1.373 activas) | `GET {main}/categories/tree` |
+| Tiendas donde se puede vender una categoría | `GET https://prd.api.back.mp.sellercenter.pe/master-data/v1/ecommerce/by-category/{categoryId}` → `data[]` con `accountName`, `idSumma`, `nameSumma`, `code` |
+| Atributos de una categoría | `GET …/master-data/v1/specifications?sortOrder=asc&sortBy=id&isActive=true&size=100&from=0&categoryId={id}&isStockKeepingUnit=false` → `data.list[]` (`id`, `name`, `isRequired`, `specificationFieldType.fieldTypeName` = Combo/Radio/Texto/Número, `specificationFieldValues[]`) |
+| Atributos de variante | igual con `isStockKeepingUnit=true` (audífonos: ninguno) |
+| Marcas | `GET {main}/brands?from=0&size=20&sortBy=name&sortOrder=asc&isActive=true&text=…` |
+
+Ejemplo (audífonos bluetooth): 24 atributos, obligatorios Compatibilidad, Tipo de producto (2.437 valores), Color (245), Resistente al agua,
+Alto, Ancho, Largo, Garantía, Modelo, Inalámbrico, Potencia RMS, Tipo de audífonos.
+
+### Crear (sin probar)
+
+`POST https://prd.api.back.mp.sellercenter.pe/seller-product-service/v2/products` (Bearer, `Accept-Language: es-ES`), cuerpo:
+
+```json
+{
+  "accountName": "<CUENTA>", "id": null, "name": "...", "description": "<html>",
+  "brand": { "id": "...", "name": "...", "isActive": true },
+  "category": { "id": "...", "name": "...", "namePath": "..." },
+  "marketplaces": [{ "id": "<idSumma>", "name": "<nameSumma>", "code": "...", "accountName": "..." }],
+  "productSpecifications": [{ "id", "name", "categoryIds", "description", "defaultValue", "isActive", "isStockKeepingUnit", "isRequired",
+                              "specificationFieldType", "specificationFieldValues": [{ "fieldValueId", "value", "isActive" }] }],
+  "skus": [{ "id": null, "productId": null, "skuName": "...", "upc": "...",
+             "price": { "listPrice": 0, "price": null, "priceValidFrom": null, "priceValidUntil": null },
+             "dimension": { "height": 0, "length": 0, "weight": 0, "width": 0, "cubicWeight": "0" },
+             "images": [{ "imageUrl": "..." }], "inventory": { "totalQuantity": 0 }, "skuSpecifications": [] }]
+}
+```
+
+Fotos: el portal revisa cada imagen (`POST https://prod-mkp-svc-image-process-unpwnipixq-uc.a.run.app/api/base64`: fondo blanco,
+logos de la competencia…) y la sube a `POST https://us-central1-pe-gcp-marketplace-01.cloudfunctions.net/fun-prod-upload-image/v1/image/upload`
+(token fijo del portal) con `{ base64data, image, file, fileSize, id, name, errorCode }`; la URL que devuelve va en `images[].imageUrl`.
+
+Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ totalQuantity }`. Precio: `PUT {main}/sku/{skuId}/prices`.

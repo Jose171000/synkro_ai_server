@@ -52,6 +52,18 @@ export const MARKETPLACE_PROMPT_RULES: Record<
     `,
         jsonStructure: `"ripley": { "name": "string", "shortDescription": "string", "description": "string", "brand": "string" }`,
     },
+    intercorp: {
+        instructions: `
+      - REGLAS PARA INTERCORP (Plaza Vea, Oechsle, Promart; un solo Seller Center):
+        - name: Máximo 150 caracteres, en tipo título (no todo en mayúsculas), sin emojis. Tipo de producto + marca + modelo + lo que lo
+          distingue; si el producto tiene color, va al final tras un guion (" - Negro"). Ejemplo: "Audífonos Gamer Inalámbricos Somostel
+          SMS-i550SC Bluetooth 5.3 - Beige".
+        - description: TODO el detalle del producto (materiales, medidas, usos, contenido del paquete). Admite HTML. Sin datos de contacto,
+          precios ni menciones a otras tiendas. (Se publica la ficha HTML general del producto; esta redacción es el respaldo.)
+        - brand: La marca real del producto. Si no la tiene, exactamente "GENÉRICO".
+    `,
+        jsonStructure: `"intercorp": { "name": "string", "description": "string", "brand": "string" }`,
+    },
     shopify: {
         instructions: `
       - REGLAS PARA SHOPIFY:

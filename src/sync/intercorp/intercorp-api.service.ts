@@ -19,6 +19,8 @@ import {
 const API_ACCESO = 'https://prd.api.sellercenter.pe/sellercenter';
 /** Productos, pedidos y categorías. */
 const API_PRINCIPAL = 'https://inretail.mysellercenter.com/sellercenter/api/v1';
+/** Datos maestros: atributos de cada categoría y las tiendas donde se puede vender. */
+const API_MAESTROS = 'https://prd.api.back.mp.sellercenter.pe/master-data/v1';
 /** Datos del vendedor. */
 const API_VENDEDOR = 'https://prd.api.mp.sellercenter.pe/seller-service/v1';
 /**
@@ -50,6 +52,19 @@ export function describirErrorIntercorp(error: any): string {
 }
 
 interface Sesion { accessToken: string; refreshToken: string | null; vence: number }
+
+export interface CategoriaIntercorp { id: string; name: string; namePath: string; path: string; parentId: string | null }
+export interface AtributoIntercorp {
+    id: string;
+    name: string;
+    isRequired: boolean;
+    isStockKeepingUnit: boolean;
+    /** Combo, Radio, Texto o Número. */
+    tipo: string;
+    valores: { fieldValueId: number | null; value: string }[];
+    /** Lo que devolvió Intercorp, para mandarlo de vuelta al crear el producto. */
+    crudo: any;
+}
 
 /**
  * Cliente de Intercorp Retail Seller Center. No hay API oficial: usa las mismas llamadas que el portal (ver docs/intercorp-integracion.md).
@@ -265,6 +280,58 @@ export class IntercorpApiService implements ChannelClient {
             }
         }
         return salida;
+    }
+
+    // ── Catálogo de Intercorp (solo lectura) ─────────────────────────────
+
+    /** Las categorías finales activas del árbol de Intercorp, con su ruta («Tecnología/Audio/Audífonos/…»). */
+    async categorias(auth: ChannelAuth): Promise<CategoriaIntercorp[]> {
+        const arbol = await this.get<any[]>(auth, `${API_PRINCIPAL}/categories/tree`);
+        const salida: CategoriaIntercorp[] = [];
+        const recorrer = (nodos: any[]) => {
+            for (const n of Array.isArray(nodos) ? nodos : []) {
+                const hijos = Array.isArray(n?.children) ? n.children : [];
+                if (n?.id && !hijos.length && n?.isActive) {
+                    salida.push({ id: String(n.id), name: String(n.name ?? ''), namePath: String(n.namePath ?? '').replace(/\/+$/, ''), path: String(n.path ?? ''), parentId: n.parentId ? String(n.parentId) : null });
+                }
+                recorrer(hijos);
+            }
+        };
+        recorrer(arbol);
+        return salida;
+    }
+
+    /** Los atributos de una categoría (los de producto; `variante` = los de SKU). */
+    async atributosDeCategoria(auth: ChannelAuth, categoryId: string, variante = false): Promise<AtributoIntercorp[]> {
+        const r = await this.get<any>(auth, `${API_MAESTROS}/specifications`, {
+            sortOrder: 'asc', sortBy: 'id', isActive: 'true', size: 200, from: 0, categoryId, isStockKeepingUnit: String(variante),
+        });
+        const lista: any[] = Array.isArray(r?.data?.list) ? r.data.list : [];
+        return lista.map((s) => ({
+            id: String(s.id),
+            name: String(s.name ?? ''),
+            isRequired: !!s.isRequired,
+            isStockKeepingUnit: !!s.isStockKeepingUnit,
+            tipo: String(s?.specificationFieldType?.fieldTypeName ?? 'Texto'),
+            valores: (Array.isArray(s.specificationFieldValues) ? s.specificationFieldValues : [])
+                .filter((v: any) => v?.isActive !== false)
+                .map((v: any) => ({ fieldValueId: v.fieldValueId ?? null, value: String(v.value ?? '') })),
+            crudo: s,
+        }));
+    }
+
+    /** Las tiendas de Intercorp donde se puede vender una categoría. */
+    async tiendasDeCategoria(auth: ChannelAuth, categoryId: string): Promise<{ id: string; name: string; code: string; accountName: string }[]> {
+        const r = await this.get<any>(auth, `${API_MAESTROS}/ecommerce/by-category/${encodeURIComponent(categoryId)}`);
+        return (Array.isArray(r?.data) ? r.data : []).map((e: any) => ({
+            id: String(e.idSumma ?? e.accountName), name: String(e.nameSumma ?? e.name), code: String(e.code ?? ''), accountName: String(e.accountName ?? ''),
+        }));
+    }
+
+    /** Marcas registradas en Intercorp que contienen el texto. */
+    async marcas(auth: ChannelAuth, texto: string): Promise<{ id: string; name: string; isActive: boolean }[]> {
+        const r = await this.get<any[]>(auth, `${API_PRINCIPAL}/brands`, { from: 0, size: 20, sortBy: 'name', sortOrder: 'asc', isActive: 'true', text: texto.trim() });
+        return (Array.isArray(r) ? r : []).map((m) => ({ id: String(m.id), name: String(m.name ?? ''), isActive: m.isActive !== false }));
     }
 
     /** Apagado: mandar stock y precio a Intercorp todavía no se probó con una cuenta real. */

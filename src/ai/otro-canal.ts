@@ -7,6 +7,7 @@ const CANALES: Record<string, RegExp> = {
     mercadolibre: /mercado\s*libre|mercadolibre|\bmeli\b/i,
     falabella: /falabella/i,
     ripley: /ripley/i,
+    intercorp: /intercorp|plazas*vea|oechsle|promart/i,
     woocommerce: /woo\s*commerce|woocommerce/i,
     yavendio: /yavend[ií]o/i,
     amazon: /amazon/i,

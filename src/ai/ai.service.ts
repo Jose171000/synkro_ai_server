@@ -109,7 +109,7 @@ export class AiService {
           productEmbedding,
           marketplace,
           // De Mercado Libre se piden más: parte de lo guardado son ejemplos de otro país que se descartan.
-          marketplace.toLowerCase() === "mercadolibre" ? 20 : marketplace.toLowerCase() === 'ripley' ? 8 : 5,
+          marketplace.toLowerCase() === "mercadolibre" ? 20 : ['ripley', 'intercorp'].includes(marketplace.toLowerCase()) ? 8 : 5,
         );
         // Las categorías de ejemplo de Mercado Libre son de otro país: solo valen las del sitio configurado.
         const sitio = process.env.MELI_SITE_ID || 'MPE';
@@ -277,7 +277,7 @@ export class AiService {
       }
 
       // Descripción HTML estándar de la agencia para los canales que aceptan HTML.
-      const aceptaHtml = !!dto.incluirHtml || dto.targetMarketplaces.map(m => m.toLowerCase()).some(m => ['falabella', 'shopify', 'woocommerce', 'ripley'].includes(m));
+      const aceptaHtml = !!dto.incluirHtml || dto.targetMarketplaces.map(m => m.toLowerCase()).some(m => ['falabella', 'shopify', 'woocommerce', 'ripley', 'intercorp'].includes(m));
       const atributosParaFicha: Record<string, any> = { ...(vision ? this.atributosDeVision(vision) : {}) };
       for (const listing of Object.values<any>(finalJson ?? {})) Object.assign(atributosParaFicha, listing?.attributes ?? {});
       // Si el producto ya tiene su ficha HTML general se reutiliza tal cual: es información general, la misma en todos los canales.
@@ -297,6 +297,8 @@ export class AiService {
       const htmlDescription = ficha?.html ?? null;
       // Ripley usa la misma ficha HTML estándar: queda guardada como su descripción (igual que al prepararlo), no el texto corto de la IA.
       if (htmlDescription && finalJson?.ripley) finalJson.ripley.description = htmlDescription;
+      // Intercorp acepta HTML: su descripción es la misma ficha HTML general.
+      if (htmlDescription && finalJson?.intercorp) finalJson.intercorp.description = htmlDescription;
 
       // Falabella calcula el envío con las medidas del paquete: se estiman si el cliente no las dio.
       // Se estiman siempre: Ripley y Mercado Libre también las usan, y quien edita las revisa marcadas como estimadas.

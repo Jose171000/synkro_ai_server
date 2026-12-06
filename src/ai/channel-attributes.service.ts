@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { IntercorpApiService } from '../sync/intercorp/intercorp-api.service';
+import { atributosParaLaIa } from '../sync/intercorp/producto-intercorp';
 import { InjectRepository } from '@nestjs/typeorm';
 import { In, Repository } from 'typeorm';
 import { CategoryAttribute, MarketplaceCategory } from '../categories/entities/marketplace-category.entity';
@@ -88,6 +90,7 @@ export class ChannelAttributesService {
         private readonly categories: Repository<MarketplaceCategory>,
         @InjectRepository(MarketplaceValueList)
         private readonly valueLists: Repository<MarketplaceValueList>,
+        @Optional() private readonly intercorp?: IntercorpApiService,
     ) { }
 
     /** Las listas cerradas de valores de Ripley (colores, tipos de producto…) que piden los atributos de una categoría. */
@@ -235,6 +238,17 @@ export class ChannelAttributesService {
             if (marketplace === 'mercadolibre') {
                 const atributos = atributosDeMeli(await this.meli.getCategoryAttributes(categoryId), Infinity);
                 return atributos.length ? atributos : null;
+            }
+            if (marketplace === 'intercorp' && this.intercorp) {
+                // El catálogo es el mismo para todos: sirve la cuenta de la persona o, si no tiene, cualquiera activa.
+                const cuenta =
+                    (userId ? await this.connections.findOne({ where: { marketplace: 'intercorp', status: 'active', owner: { id: userId } } as any }) : null) ??
+                    (await this.connections.findOne({ where: { marketplace: 'intercorp', status: 'active' } as any }));
+                if (!cuenta) return null;
+                const valida = await this.sync.getValidConnectionById(cuenta.id);
+                const auth = { site: String((valida.secrets as any)?.email ?? ''), token: valida.accessToken };
+                const lista = atributosParaLaIa(await this.intercorp.atributosDeCategoria(auth, categoryId));
+                return lista.length ? (lista as CategoryAttribute[]) : null;
             }
             if (marketplace === 'falabella' && (userId || credenciales)) {
                 const creds = credenciales ?? (await this.credencialesDe(userId!));
