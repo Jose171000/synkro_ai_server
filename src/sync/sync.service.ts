@@ -1,4 +1,5 @@
 import { CategoriasBloqueadasService, sinCategoriaNoHabilitada } from '../categories/categorias-bloqueadas.service';
+import { AvisoDeCuentaCaida } from './aviso-cuenta-caida';
 import { MAX_DESCRIPCION_CORTA } from './ripley/ripley-publicacion';
 import { BLOQUEO_MELI, explicarBloqueoMeli } from './meli/moderacion-meli';
 import { modeloParaMeli } from './meli/modelo-meli';
@@ -4934,15 +4935,19 @@ export class SyncService implements OnModuleInit {
 
     private async pollConnections(connections: MarketplaceConnection[]) {
         const cuentas: { id: string; marketplace: string; nombre: string; nuevos: number; revisados: number; error?: string }[] = [];
+        const avisos = new AvisoDeCuentaCaida(this.redis, (ownerId, aviso) => this.notifications.notify(ownerId, aviso));
         // Una a una: así no se lanzan decenas de consultas a la vez a los canales.
         for (const c of connections) {
             const nombre = c.label || c.externalNickname || c.externalUserId;
+            const vigilada = c.owner?.id ? { id: c.id, marketplace: c.marketplace, canal: nombreCanal(c.marketplace), nombre, ownerId: c.owner.id } : null;
             try {
                 const r = await this.pollConnection(c);
                 cuentas.push({ id: c.id, marketplace: c.marketplace, nombre, ...r });
+                if (vigilada) await avisos.funciono(vigilada);
             } catch (error: any) {
-                // Una cuenta caída no debe impedir que se revisen las demás.
+                // Una cuenta caída no debe impedir que se revisen las demás. Tras varias fallas seguidas se avisa a la persona.
                 console.warn(`[Sync] Ventas de ${c.marketplace} (${nombre}): ${error?.message}`);
+                if (vigilada) await avisos.fallo(vigilada, error?.message ?? 'Error desconocido');
                 cuentas.push({ id: c.id, marketplace: c.marketplace, nombre, nuevos: 0, revisados: 0, error: error?.message ?? 'Error desconocido' });
             }
         }
