@@ -21,6 +21,7 @@ import { ConnectWooCommerceDto } from './dto/connect-woocommerce.dto';
 import { ConnectShopifyDto } from './dto/connect-shopify.dto';
 import { ConnectRipleyDto } from './dto/connect-ripley.dto';
 import { ConnectIntercorpDto } from './dto/connect-intercorp.dto';
+import { IntercorpRelacionesService } from './intercorp/intercorp-relaciones.service';
 import { EcommerceSyncService } from './channels/ecommerce-sync.service';
 import { ECOMMERCE_CHANNELS, EcommerceChannel } from './channels/channel-types';
 import { PublishFalabellaDto } from './dto/publish-falabella.dto';
@@ -85,6 +86,7 @@ export class SyncController {
         private readonly changeRequests: ChangeRequestsService,
         private readonly ordersQuery: OrdersQueryService,
         private readonly manualSales: ManualSalesService,
+        private readonly relacionesIntercorp: IntercorpRelacionesService,
         private readonly ecommerce: EcommerceSyncService,
         private readonly sheets: ProductSheetService,
         private readonly publicacionMasiva: PublicacionMasivaService,
@@ -332,6 +334,53 @@ export class SyncController {
         return this.ecommerce.connect(scopeOf(req), 'intercorp', { site: dto.email, token: dto.password, label: dto.label });
     }
 
+    @Get('intercorp/relaciones')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({ summary: 'Productos de Intercorp con el producto de Synkro sugerido para cada uno (antes de importar)', description: 'Solo lectura. «elegido» trae el enlace actual o la sugerencia segura.' })
+    @ApiQuery({ name: 'connectionId', required: false })
+    intercorpRelaciones(@Req() req, @Query('connectionId') connectionId?: string) {
+        return this.relacionesIntercorp.relaciones(scopeOf(req), connectionId);
+    }
+
+    @Get('intercorp/relaciones/plantilla')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({ summary: 'Plantilla Excel para relacionar en masa los productos de Intercorp con SKU de Synkro (prellenada con las sugerencias)' })
+    @ApiQuery({ name: 'connectionId', required: false })
+    async intercorpPlantilla(@Req() req, @Res() res: Response, @Query('connectionId') connectionId?: string) {
+        const buffer = await this.relacionesIntercorp.plantilla(scopeOf(req), connectionId);
+        res.set({
+            'Content-Type': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+            'Content-Disposition': 'attachment; filename="relaciones-intercorp.xlsx"',
+        });
+        return res.send(buffer);
+    }
+
+    @Post('intercorp/relaciones/plantilla')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.conectar')
+    @UseInterceptors(FileInterceptor('excel'))
+    @ApiOperation({ summary: 'Lee la plantilla de relaciones de Intercorp y devuelve lo que trae (no importa nada)' })
+    @ApiQuery({ name: 'connectionId', required: false })
+    intercorpLeerPlantilla(@Req() req, @UploadedFile() excel: Express.Multer.File, @Query('connectionId') connectionId?: string) {
+        if (!excel) throw new BadRequestException('Falta el archivo Excel (campo «excel»).');
+        return this.relacionesIntercorp.leerPlantilla(scopeOf(req), excel.buffer, connectionId);
+    }
+
+    @Get('intercorp/productos')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.conectar')
+    @ApiOperation({ summary: 'Busca productos de la tienda por SKU o nombre, para relacionarlos con uno de Intercorp' })
+    @ApiQuery({ name: 'buscar', required: true })
+    intercorpBuscarProductos(@Req() req, @Query('buscar') buscar?: string) {
+        return this.manualSales.buscarProductos(scopeOf(req), buscar ?? '');
+    }
+
     @Get('ripley/categorias')
     @ApiBearerAuth()
     @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
@@ -410,7 +459,7 @@ export class SyncController {
         if (!ECOMMERCE_CHANNELS.includes(marketplace as EcommerceChannel)) {
             throw new NotFoundException('Ese canal no existe.');
         }
-        return this.ecommerce.importListings(scopeOf(req), marketplace as EcommerceChannel, connectionId, { dryRun: dryRun === 'true', gruposManuales: dto?.gruposManuales, soloCompletar: soloCompletar === 'true' });
+        return this.ecommerce.importListings(scopeOf(req), marketplace as EcommerceChannel, connectionId, { dryRun: dryRun === 'true', gruposManuales: dto?.gruposManuales, soloCompletar: soloCompletar === 'true', relacionesIntercorp: dto?.relacionesIntercorp });
     }
 
     @Get('mercadolibre/listings/:listingId/discount-diagnosis')

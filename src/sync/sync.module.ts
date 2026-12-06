@@ -33,6 +33,7 @@ import { WooCategoriasService } from './woo/woo-categorias.service';
 import { ShopifyApiService } from './shopify/shopify-api.service';
 import { RipleyApiService } from './ripley/ripley-api.service';
 import { IntercorpApiService } from './intercorp/intercorp-api.service';
+import { IntercorpRelacionesService } from './intercorp/intercorp-relaciones.service';
 import { RipleyMarcasService } from './ripley/ripley-marcas.service';
 import { RipleyCatalogoService } from './ripley/ripley-catalogo.service';
 import { RipleyPublicacionService } from './ripley/ripley-publicacion.service';
@@ -64,7 +65,7 @@ import { Product } from '../products/entities/product.entity';
         StoresModule,
     ],
     controllers: [SyncController],
-    providers: [SyncService, ChangeRequestsService, OrdersQueryService, ManualSalesService, SyncProcessor, MeliApiService, YavendioApiService, YavendioSyncService, YavendioCatalogImportService, YavendioOrdersService, FalabellaApiService, WooApiService, WooPublicacionService, WooCategoriasService, ShopifyApiService, RipleyApiService, IntercorpApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, SaleAlertsService, ProductSheetService, PublicacionMasivaService, ListingActionsService, ProductOverviewService, FalabellaVariantImportService, FalabellaPublicPageService, CredentialsEncryptionService, SectionAccessGuard, RetiroMasivoService, RetiroMasivoProcessor, RipleyTurnos, RipleyActualizacionService, RipleyActualizacionProcessor],
+    providers: [SyncService, ChangeRequestsService, OrdersQueryService, ManualSalesService, SyncProcessor, MeliApiService, YavendioApiService, YavendioSyncService, YavendioCatalogImportService, YavendioOrdersService, FalabellaApiService, WooApiService, WooPublicacionService, WooCategoriasService, ShopifyApiService, RipleyApiService, IntercorpApiService, IntercorpRelacionesService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, SaleAlertsService, ProductSheetService, PublicacionMasivaService, ListingActionsService, ProductOverviewService, FalabellaVariantImportService, FalabellaPublicPageService, CredentialsEncryptionService, SectionAccessGuard, RetiroMasivoService, RetiroMasivoProcessor, RipleyTurnos, RipleyActualizacionService, RipleyActualizacionProcessor],
     exports: [RipleyTurnos, SyncService, OrdersQueryService, ChangeRequestsService, YavendioApiService, FalabellaApiService, MeliApiService, ProductSheetService, ProductOverviewService, RipleyApiService, RipleyMarcasService, RipleyCatalogoService, RipleyPublicacionService, EcommerceSyncService, ListingActionsService, PublicacionMasivaService, RetiroMasivoService],
 })
 export class SyncModule { }

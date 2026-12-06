@@ -21,6 +21,7 @@ import { ShopifyApiService } from '../shopify/shopify-api.service';
 import { RipleyApiService } from '../ripley/ripley-api.service';
 import { IntercorpApiService } from '../intercorp/intercorp-api.service';
 import { normalizarCorreoDeIntercorp } from '../intercorp/intercorp-mapping';
+import type { RelacionElegida } from '../intercorp/relaciones-intercorp';
 import { planearGruposDeRipley } from '../ripley/variantes-ripley';
 import { armarOfertaParaEnviar, resumenDeCambios, ripleyEnviaPrecio, skuPermitidoParaRipley } from '../ripley/ripley-oferta';
 import type { ColoresDeFamilia, FamiliaParaColores } from '../../ai/product-vision.service';
@@ -313,7 +314,7 @@ export class EcommerceSyncService implements OnModuleInit {
         scope: SyncScope,
         marketplace: EcommerceChannel,
         connectionId: string | undefined,
-        options: { dryRun?: boolean; gruposManuales?: EntradaManual[]; soloCompletar?: boolean } = {},
+        options: { dryRun?: boolean; gruposManuales?: EntradaManual[]; soloCompletar?: boolean; relacionesIntercorp?: RelacionElegida[] } = {},
     ) {
         const client = this.clientOf(marketplace);
         const connection = await this.sync.resolveConnection(scope.storeId, marketplace, connectionId);
@@ -329,6 +330,7 @@ export class EcommerceSyncService implements OnModuleInit {
 
         // Intercorp solo tiene UPC: se busca el producto de Synkro que lo tenga como EAN y se usa su SKU.
         if (marketplace === 'intercorp') await this.skusDeUpcs(scope, lectura.rows);
+        const relacionIntercorp = marketplace === 'intercorp' ? await this.aplicarRelacionesIntercorp(scope, lectura.rows, options.relacionesIntercorp ?? []) : null;
 
         const resumen = {
             publicaciones: lectura.productos,
@@ -342,6 +344,8 @@ export class EcommerceSyncService implements OnModuleInit {
             porEstado: {} as Record<string, number>,
             notaMedia: null as number | null,
             ejemplos: [] as { sku: string; nombre: string; estado: string; nota: number | null; enCatalogo: boolean }[],
+            /** Solo Intercorp: cuántos se enlazan, se crean, no se importan o quedaron sin decidir. */
+            relaciones: relacionIntercorp,
             /** Qué publicaciones traen cada dato y a cuántos productos se les completó algo que tenían vacío. */
             contenido: { conDescripcion: 0, conMarca: 0, conAtributos: 0, conMedidas: 0, productosCompletados: 0 },
             // Solo Ripley: ofertas del mismo producto del catálogo de Ripley, agrupadas como variantes.
@@ -564,6 +568,51 @@ export class EcommerceSyncService implements OnModuleInit {
             const sku = porUpc.get(upc);
             if (sku) fila.sku = sku;
         }
+    }
+
+    /**
+     * Intercorp: aplica a las filas lo que la persona eligió para cada producto (enlazar a un SKU, crear nuevo o no importar).
+     * Lo que no trae relación sigue la regla automática (UPC como EAN o SKU; si no, producto nuevo con el UPC). Valida antes de tocar nada.
+     */
+    private async aplicarRelacionesIntercorp(scope: SyncScope, filas: ChannelListingRow[], relaciones: RelacionElegida[]) {
+        const porId = new Map(relaciones.map((r) => [String(r.externalId), r]));
+        const errores: string[] = [];
+        const skusPedidos = [...new Set(relaciones.map((r) => String(r.sku ?? '').trim()).filter(Boolean))];
+        const existentes = new Set<string>();
+        if (skusPedidos.length) {
+            const encontrados = await this.products.createQueryBuilder('p').select(['p.id', 'p.sku'])
+                .where('(p."storeId" = :storeId OR (p."storeId" IS NULL AND p."ownerId" = :userId))', { storeId: scope.storeId, userId: scope.userId })
+                .andWhere('p.sku IN (:...skus)', { skus: skusPedidos }).getMany();
+            for (const p of encontrados) existentes.add(p.sku);
+        }
+        const usados = new Map<string, string>();
+        const resumen = { enlazar: 0, crear: 0, omitir: 0, sinDecidir: 0, automaticas: 0 };
+        for (let i = filas.length - 1; i >= 0; i--) {
+            const fila = filas[i];
+            const r = porId.get(fila.externalId);
+            if (!r) {
+                // Sin elegir: si el UPC ya coincidió con un producto (EAN o SKU) se enlaza solo; si no, sería un producto nuevo.
+                if (fila.sku !== fila.upc || existentes.has(fila.sku)) resumen.automaticas++; else resumen.sinDecidir++;
+                continue;
+            }
+            const sku = String(r.sku ?? '').trim();
+            if (r.accion === 'omitir') { filas.splice(i, 1); resumen.omitir++; continue; }
+            if (r.accion === 'enlazar') {
+                if (!sku) { errores.push(`UPC ${fila.upc}: falta el SKU de Synkro para enlazar.`); continue; }
+                if (!existentes.has(sku)) { errores.push(`UPC ${fila.upc}: el SKU «${sku}» no existe en esta tienda.`); continue; }
+                resumen.enlazar++;
+            } else {
+                if (sku && existentes.has(sku)) { errores.push(`UPC ${fila.upc}: ya hay un producto con el SKU «${sku}». Elige Enlazar o escribe otro SKU.`); continue; }
+                resumen.crear++;
+            }
+            const final = sku || fila.upc || fila.sku;
+            const otro = usados.get(final);
+            if (otro) errores.push(`El SKU «${final}» está elegido para dos productos de Intercorp (UPC ${otro} y ${fila.upc}). Cada producto de Synkro va con uno solo.`);
+            usados.set(final, fila.upc ?? fila.sku);
+            fila.sku = final;
+        }
+        if (errores.length) throw new BadRequestException(`Revisa las relaciones antes de importar: ${errores.slice(0, 8).join(' ')}${errores.length > 8 ? ` (y ${errores.length - 8} más)` : ''}`);
+        return resumen;
     }
 
     private async guardarEnlace(connection: MarketplaceConnection, product: Product, fila: ChannelListingRow): Promise<void> {
