@@ -43,6 +43,8 @@ export class ManualSalesService {
         if (!q) return [];
         const patron = `%${q.replace(/[%_\\]/g, m => `\\${m}`)}%`;
         const productos = await this.products.createQueryBuilder('p')
+            // Las fotos son otra tabla: sin unirla, la búsqueda no mostraba la imagen de cada producto.
+            .leftJoinAndSelect('p.images', 'img')
             .where('(p."storeId" = :storeId OR (p."storeId" IS NULL AND p."ownerId" = :userId))', { storeId: scope.storeId, userId: scope.userId })
             .andWhere('(p.sku ILIKE :patron OR p.name ILIKE :patron)', { patron })
             .orderBy('(LOWER(p.sku) = LOWER(:exacto))', 'DESC')

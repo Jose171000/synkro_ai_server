@@ -15,6 +15,8 @@ export interface ProductoDeCatalogo {
     imageUrl?: string | null;
     ean?: string | null;
     gtin?: string | null;
+    /** El color guardado en los atributos del producto (p. ej. aiAttributes.Color), si lo tiene. */
+    color?: string | null;
 }
 
 export interface ProductoDeIntercorp {
@@ -73,7 +75,28 @@ const coloresDe = (palabras: string[]) => new Set(palabras.filter((p) => COLORES
 
 function nombreCompleto(p: ProductoDeCatalogo): string {
     const valores = Object.values(p.variantValues ?? {}).filter(Boolean).join(' ');
-    return `${p.name ?? ''} ${valores}`.trim();
+    return `${p.name ?? ''} ${valores} ${p.color ?? ''}`.trim();
+}
+
+/**
+ * El color del producto de Intercorp: la palabra de color del título y, si va pegada, la que sigue («Verde Claro»).
+ * Devuelve las iniciales («VC») para compararlas con el final del SKU.
+ */
+function inicialesDelColor(titulo: string): string | null {
+    const palabras = palabrasDe(titulo);
+    for (let i = palabras.length - 1; i >= 0; i--) {
+        if (!COLORES.has(palabras[i])) continue;
+        const siguiente = palabras[i + 1];
+        const tono = siguiente && /^(claro|oscuro|pastel|palido|metalico|mate)$/.test(siguiente) ? siguiente : '';
+        return (palabras[i][0] + (tono ? tono[0] : '')).toUpperCase();
+    }
+    return null;
+}
+
+/** La terminación del SKU que suele marcar la variante («230020112-M» → «M»; «AUD-550-BG» → «BG»). Solo letras, 1 a 3. */
+function sufijoDeSku(sku: string): string | null {
+    const m = String(sku ?? '').trim().match(/[-_ ]([A-Za-z]{1,3})$/);
+    return m ? m[1].toUpperCase() : null;
 }
 
 /** Qué tan probable es que el producto de Synkro sea el de Intercorp (0 a 1), y por qué. */
@@ -108,6 +131,17 @@ export function puntuar(origen: ProductoDeIntercorp, candidato: ProductoDeCatalo
     if (coloresA.size && coloresB.size) {
         const mismo = [...coloresA].some((c) => coloresB.has(c));
         puntaje += mismo ? 0.1 : -0.35;
+    } else if (coloresA.size) {
+        // El producto de Synkro no dice su color en ningún lado: muchas tiendas lo marcan con la letra final del SKU
+        // («230020112-A» = Azul). Si coincide con la inicial del color de Intercorp, suma; si es otra letra, resta.
+        const iniciales = inicialesDelColor(origen.title);
+        const sufijo = sufijoDeSku(candidato.sku);
+        if (iniciales && sufijo) {
+            if (sufijo === iniciales || (sufijo.length === 1 && sufijo === iniciales[0])) {
+                puntaje += 0.15;
+                if (!modelo) motivo = 'Nombre parecido y color por la letra del SKU';
+            } else puntaje -= 0.25;
+        }
     }
 
     const pa = Number(origen.price);

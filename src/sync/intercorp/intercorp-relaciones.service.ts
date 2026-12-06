@@ -30,6 +30,14 @@ export interface FilaDeRelacion {
  * Antes de importar de Intercorp, cada producto se relaciona con el de Synkro que le corresponde (por su SKU), para que el stock
  * se sincronice con los demás canales. Arma la lista con sugerencias, la plantilla Excel prellenada y lee la que se sube.
  */
+/** El color guardado en los atributos del producto («Color», «color», «Color principal»…), si es un texto corto. */
+function colorDeAtributos(atributos: Record<string, any>): string | null {
+    for (const [clave, valor] of Object.entries(atributos ?? {})) {
+        if (/colou?r/i.test(clave) && typeof valor === 'string' && valor.trim() && valor.length <= 40) return valor.trim();
+    }
+    return null;
+}
+
 @Injectable()
 export class IntercorpRelacionesService {
     constructor(
@@ -60,6 +68,7 @@ export class IntercorpRelacionesService {
                 imageUrl: p.images?.[0]?.url ?? null,
                 ean: a.ean != null ? String(a.ean) : null,
                 gtin: a.gtin != null ? String(a.gtin) : null,
+                color: colorDeAtributos(a),
             };
         });
     }

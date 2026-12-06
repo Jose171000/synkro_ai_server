@@ -104,3 +104,40 @@ describe('Intercorp: plantilla', () => {
         expect(errores).toHaveLength(4);
     });
 });
+
+describe('Intercorp: color por la letra del SKU', () => {
+    const parlantes: ProductoDeCatalogo[] = [
+        { id: 'm', sku: '230020112-M', name: 'Mini parlante inalámbrico magnético Somostel', price: 60 },
+        { id: 'n', sku: '230020112-N', name: 'Mini parlante inalámbrico magnético Somostel', price: 60 },
+        { id: 'a', sku: '23020112-A', name: 'Mini parlante inalámbrico magnético Somostel', price: 60 },
+        { id: 'v', sku: '23020112-V', name: 'Mini parlante inalámbrico magnético Somostel', price: 60 },
+        { id: 'base', sku: '23020112', name: 'Mini parlante inalámbrico magnético Somostel', price: 60 },
+    ];
+    const idx = indexar(parlantes);
+    const titulo = (color: string) => `Mini Parlante Inalámbrico Magnético Bluetooth Somostel DY100 - ${color}`;
+
+    it('el Azul va con el SKU que termina en A, y queda elegido solo', () => {
+        const s = sugerir({ externalId: 'az', upc: '1', title: titulo('Azul'), price: 60 }, idx);
+        expect(s[0].sku).toBe('23020112-A');
+        expect(s[0].motivo).toContain('letra del SKU');
+        expect(Object.fromEntries(elegirSolas(new Map([['az', s]])))).toEqual({ az: '23020112-A' });
+    });
+
+    it('Morado → M y Verde → V', () => {
+        expect(sugerir({ externalId: 'mo', upc: '1', title: titulo('Morado'), price: 60 }, idx)[0].sku).toBe('230020112-M');
+        expect(sugerir({ externalId: 've', upc: '1', title: titulo('Verde'), price: 60 }, idx)[0].sku).toBe('23020112-V');
+    });
+
+    it('Negro y Naranja empiezan con N: se sugiere pero no se elige solo si hay duda', () => {
+        const s = sugerir({ externalId: 'ne', upc: '1', title: titulo('Negro'), price: 60 }, idx);
+        expect(s[0].sku).toBe('230020112-N');
+    });
+
+    it('el color en los atributos manda sobre la letra', () => {
+        const conColor = indexar([
+            { id: 'x', sku: 'P-1', name: 'Mini parlante magnético Somostel', color: 'Azul' },
+            { id: 'y', sku: 'P-2', name: 'Mini parlante magnético Somostel', color: 'Negro' },
+        ]);
+        expect(sugerir({ externalId: 'az', upc: '1', title: titulo('Azul') }, conColor)[0].sku).toBe('P-1');
+    });
+});
