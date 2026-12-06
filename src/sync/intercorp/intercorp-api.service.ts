@@ -21,6 +21,12 @@ const API_ACCESO = 'https://prd.api.sellercenter.pe/sellercenter';
 const API_PRINCIPAL = 'https://inretail.mysellercenter.com/sellercenter/api/v1';
 /** Datos maestros: atributos de cada categoría y las tiendas donde se puede vender. */
 const API_MAESTROS = 'https://prd.api.back.mp.sellercenter.pe/master-data/v1';
+/** Crear productos (el portal usa la v2). */
+const API_PRODUCTOS_V2 = 'https://prd.api.back.mp.sellercenter.pe/seller-product-service/v2';
+/** Subida de fotos del portal, con el token fijo que va en su código público (no es de la cuenta). */
+const API_FOTOS = 'https://us-central1-pe-gcp-marketplace-01.cloudfunctions.net/fun-prod-upload-image/v1/image/upload';
+const TOKEN_FOTOS = () => process.env.INTERCORP_IMAGE_TOKEN
+    || 'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJzdWIiOiJNYXJrZXRwbGFjZSIsIm5hbWUiOiJQcm9kIEZ1bmN0aW9uIEltYWdlIE1hbmFnZXIiLCJpYXQiOjI4MDQyMDIwMTZ9.P3LwNaXmtxLmGhUcedQOYkmTc-kTws6wp56B9nOiXl4';
 /** Datos del vendedor. */
 const API_VENDEDOR = 'https://prd.api.mp.sellercenter.pe/seller-service/v1';
 /**
@@ -332,6 +338,62 @@ export class IntercorpApiService implements ChannelClient {
     async marcas(auth: ChannelAuth, texto: string): Promise<{ id: string; name: string; isActive: boolean }[]> {
         const r = await this.get<any[]>(auth, `${API_PRINCIPAL}/brands`, { from: 0, size: 20, sortBy: 'name', sortOrder: 'asc', isActive: 'true', text: texto.trim() });
         return (Array.isArray(r) ? r : []).map((m) => ({ id: String(m.id), name: String(m.name ?? ''), isActive: m.isActive !== false }));
+    }
+
+    // ── Crear productos ──────────────────────────────────────────────────
+
+    /**
+     * Sube una foto (por su dirección pública) al almacenamiento de Intercorp, como lo hace su portal: la imagen en base64. Devuelve la
+     * dirección que Intercorp le da, que es la que va en el producto.
+     */
+    async subirFoto(url: string, nombre: string): Promise<string> {
+        let datos: Buffer;
+        let formato = 'jpeg';
+        try {
+            const r = await axios.get<ArrayBuffer>(url, { responseType: 'arraybuffer', timeout: TIMEOUT_MS, maxContentLength: 10 * 1024 * 1024 });
+            datos = Buffer.from(r.data);
+            const tipo = String(r.headers?.['content-type'] ?? '');
+            formato = /png/i.test(tipo) ? 'png' : /webp/i.test(tipo) ? 'webp' : 'jpeg';
+        } catch (error: any) {
+            throw new BadRequestException(`No se pudo descargar la foto ${nombre} para subirla a Intercorp (${error?.message}).`);
+        }
+        const base64 = datos.toString('base64');
+        const archivo = `${nombre.replace(/[^a-zA-Z0-9-_]/g, '-').slice(0, 60)}.${formato === 'jpeg' ? 'jpg' : formato}`;
+        try {
+            const { data } = await axios.post(API_FOTOS, {
+                base64data: base64, image: base64, errorCode: null, file: `data:image/${formato};base64,${base64}`, fileSize: datos.length, id: archivo, name: archivo,
+            }, { headers: { 'Content-Type': 'application/json', Accept: 'application/json', Authorization: `Bearer ${TOKEN_FOTOS()}` }, timeout: 60_000, maxBodyLength: 20 * 1024 * 1024 });
+            const subida = Array.isArray(data?.data) ? data.data[0] : data?.data ?? data;
+            const direccion = subida?.url ?? subida?.imageUrl ?? subida?.publicUrl ?? subida?.link;
+            if (typeof direccion !== 'string' || !direccion.startsWith('https://')) {
+                this.logger.warn(`Intercorp: respuesta inesperada al subir una foto: ${JSON.stringify(data).slice(0, 400)}`);
+                throw new BadRequestException('Intercorp recibió la foto pero no devolvió su dirección.');
+            }
+            return direccion;
+        } catch (error: any) {
+            if (error instanceof BadRequestException) throw error;
+            throw new BadRequestException(`Intercorp no aceptó la foto ${nombre}: ${describirErrorIntercorp(error)}`);
+        }
+    }
+
+    /** Crea el producto en Intercorp (queda en revisión de Intercorp antes de mostrarse). Devuelve lo que responde el portal. */
+    async crearProducto(auth: ChannelAuth, cuerpo: Record<string, any>): Promise<any> {
+        const enviar = async (token: string) => (await axios.post(`${API_PRODUCTOS_V2}/products`, cuerpo, {
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Accept-Language': 'es-ES' },
+            timeout: 60_000, maxRedirects: 0,
+        })).data;
+        try {
+            return await enviar(await this.token(auth));
+        } catch (error: any) {
+            if (error instanceof BadRequestException) throw error;
+            if (error?.response?.status === 401) {
+                try { return await enviar(await this.token(auth, true)); } catch (otra: any) { error = otra; }
+            }
+            const data = error?.response?.data;
+            const detalle = typeof data === 'object' ? JSON.stringify(data).slice(0, 600) : String(data ?? '').slice(0, 300);
+            this.logger.warn(`Intercorp: no se creó el producto (HTTP ${error?.response?.status}): ${detalle}`);
+            throw new BadRequestException(`Intercorp rechazó el producto: ${data?.message ?? data?.errorMessage ?? describirErrorIntercorp(error)}${detalle && !data?.message ? ` (${detalle})` : ''}`);
+        }
     }
 
     /** Apagado: mandar stock y precio a Intercorp todavía no se probó con una cuenta real. */

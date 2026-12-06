@@ -22,6 +22,7 @@ import { ConnectShopifyDto } from './dto/connect-shopify.dto';
 import { ConnectRipleyDto } from './dto/connect-ripley.dto';
 import { ConnectIntercorpDto } from './dto/connect-intercorp.dto';
 import { IntercorpRelacionesService } from './intercorp/intercorp-relaciones.service';
+import { IntercorpPublicacionService } from './intercorp/intercorp-publicacion.service';
 import { EcommerceSyncService } from './channels/ecommerce-sync.service';
 import { ECOMMERCE_CHANNELS, EcommerceChannel } from './channels/channel-types';
 import { PublishFalabellaDto } from './dto/publish-falabella.dto';
@@ -87,6 +88,7 @@ export class SyncController {
         private readonly ordersQuery: OrdersQueryService,
         private readonly manualSales: ManualSalesService,
         private readonly relacionesIntercorp: IntercorpRelacionesService,
+        private readonly intercorpPublicacion: IntercorpPublicacionService,
         private readonly ecommerce: EcommerceSyncService,
         private readonly sheets: ProductSheetService,
         private readonly publicacionMasiva: PublicacionMasivaService,
@@ -369,6 +371,29 @@ export class SyncController {
     intercorpLeerPlantilla(@Req() req, @UploadedFile() excel: Express.Multer.File, @Query('connectionId') connectionId?: string) {
         if (!excel) throw new BadRequestException('Falta el archivo Excel (campo «excel»).');
         return this.relacionesIntercorp.leerPlantilla(scopeOf(req), excel.buffer, connectionId);
+    }
+
+    @Get('intercorp/products/:id/publish-preview')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.publicar')
+    @ApiOperation({ summary: 'Vista previa de crear el producto en Intercorp (no envía nada)', description: 'Dice qué se enviaría (título, UPC, precio, categoría, marca, tiendas, atributos) y qué falta.' })
+    @ApiQuery({ name: 'connectionId', required: false })
+    intercorpPublishPreview(@Param('id') id: string, @Req() req, @Query('connectionId') connectionId?: string) {
+        return this.intercorpPublicacion.vistaPrevia(scopeOf(req), id, connectionId);
+    }
+
+    @Post('intercorp/products/:id/publish')
+    @HttpCode(HttpStatus.OK)
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.publicar')
+    @ApiOperation({
+        summary: 'CREA el producto en Intercorp (queda en revisión de Intercorp)',
+        description: 'Escribe en la cuenta real. Exige confirmar=true, el interruptor INTERCORP_PUBLISH_ENABLED encendido y cero errores en la vista previa. Sube las fotos y crea el producto con su UPC.',
+    })
+    intercorpPublish(@Param('id') id: string, @Req() req, @Body() body: { confirmar?: boolean; connectionId?: string }) {
+        return this.intercorpPublicacion.publicar(scopeOf(req), id, { confirmar: body?.confirmar === true, connectionId: body?.connectionId });
     }
 
     @Get('intercorp/productos')

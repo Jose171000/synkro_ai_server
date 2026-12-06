@@ -39,6 +39,20 @@ export class IntercorpCategoryImportService {
         this.openai = medirUso(new OpenAI({ apiKey: process.env.OPENAI_API_KEY }), 'openai');
     }
 
+    /**
+     * La primera vez que la IA necesita categorías de Intercorp y no hay ninguna guardada, las trae (unos segundos de lectura y un
+     * minuto de vectores). Si ya hay, no hace nada. Nunca lanza: sin categorías la IA simplemente no elige una.
+     */
+    async asegurarImportadas(userId: string): Promise<void> {
+        try {
+            const [{ n }] = await this.categoryRepository.query(`SELECT COUNT(*)::int AS n FROM marketplace_categories WHERE marketplace = 'intercorp' AND embedding IS NOT NULL`);
+            if (n > 0 || this.importando) return;
+            await this.importar(userId);
+        } catch (error: any) {
+            this.logger.warn(`No se pudieron traer las categorías de Intercorp: ${error?.message}`);
+        }
+    }
+
     async importar(userId: string) {
         if (this.importando) throw new BadRequestException('Ya hay una importación de categorías de Intercorp en curso.');
         this.importando = true;

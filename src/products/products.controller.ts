@@ -393,6 +393,17 @@ export class ProductsController {
     return this.productsService.rellenarAtributosDeRipley(id, req.user.id, { categoryId: dto.categoryId, actuales: dto.actuales, alGrupo: dto.alGrupo === true }, req.store.storeId);
   }
 
+  @Post(':id/prepare-intercorp')
+  @UseGuards(StoreAccessGuard)
+  @RequirePermission('canales.publicar')
+  @ApiOperation({
+    summary: 'Preparar un producto para Intercorp con IA (categoría, título, marca y atributos)',
+    description: 'La IA elige la categoría de Intercorp y rellena sus atributos; la descripción es la ficha HTML. Se guarda en el producto aparte de los demás canales. Nunca envía nada a Intercorp.',
+  })
+  prepareIntercorp(@Param('id') id: string, @Req() req) {
+    return this.productsService.prepararParaIntercorp(id, req.user.id, req.store.storeId);
+  }
+
   @Post(':id/prepare-ripley')
   @UseGuards(StoreAccessGuard)
   @RequirePermission('canales.publicar')

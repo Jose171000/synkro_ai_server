@@ -18,6 +18,7 @@ import { elegirImagenes, extraerUrlsDeImagen, normalizarContenido, quitarUrls, r
 import { soloElNumero } from '../sync/falabella/falabella-fields';
 import { medidasQueFaltan } from '../sync/meli/unidades-meli';
 import { FalabellaCategoryImportService } from '../categories/falabella-category-import.service';
+import { IntercorpCategoryImportService } from '../categories/intercorp-category-import.service';
 import { modeloDeepseek } from './modelo-deepseek';
 import OpenAI from 'openai';
 import { conUsoIa, medirUso } from './uso-ia/uso-ia';
@@ -33,6 +34,7 @@ export class AiService {
     private readonly channelAttributes: ChannelAttributesService,
     private readonly falabellaImport: FalabellaCategoryImportService,
     @Optional() private readonly bloqueadas?: CategoriasBloqueadasService,
+    @Optional() private readonly intercorpImport?: IntercorpCategoryImportService,
   ) {
     this.openai = medirUso(new OpenAI({
       baseURL: 'https://api.deepseek.com',
@@ -101,6 +103,11 @@ export class AiService {
       // Step 1: Get the embedding for the product text
       const productText = [dto.name, dto.description, vision?.productType, ...(vision?.keywords ?? [])].filter(Boolean).join(' ');
       const productEmbedding = await this.categorySeederService.generateEmbedding(productText);
+
+      // Intercorp: si sus categorías todavía no están guardadas, se traen ahora (solo la primera vez).
+      if (sinElegir.map(m => m.toLowerCase()).includes('intercorp') && dto.userId && this.intercorpImport) {
+        await this.intercorpImport.asegurarImportadas(dto.userId);
+      }
 
       // Step 2: For each marketplace, find the top 5 most semantically similar categories
       const categoriesPerMarketplace: Record<string, MarketplaceCategory[]> = {};

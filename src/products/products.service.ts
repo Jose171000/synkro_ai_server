@@ -374,6 +374,60 @@ export class ProductsService {
      * el resultado se anota en el producto (atributos y contenido de Ripley aparte, sin pisar el título ni la descripción de los
      * demás canales ni lo que ya tuviera escrito); tampoco se envía nada a Ripley.
      */
+    /**
+     * Preparar un producto para Intercorp con IA: elige la categoría de Intercorp, redacta el título con sus reglas, la marca y los
+     * atributos de esa categoría. La descripción es la ficha HTML general (la que ya tiene o una nueva). Se guarda aparte
+     * (aiAttributes.intercorp / intercorp_attributes y marketplaceIds.intercorp_category_id) sin pisar lo de otros canales ni lo que ya
+     * tuviera de Intercorp. Nunca envía nada a Intercorp.
+     */
+    async prepararParaIntercorp(productId: string, userId: string, storeId?: string | null) {
+        const product = await this.buscarProducto(productId, userId, storeId, { owner: true });
+        const conFotos = await this.productRepository.findOne({ where: { id: product.id }, relations: { images: true } });
+        const previos: Record<string, any> = { ...((product.aiAttributes as any) || {}) };
+        const aiContent: any = await this.aiService.generateProductContent({
+            name: product.name,
+            description: descripcionParaLaIA(product),
+            category: product.category,
+            subcategory: product.subCategory,
+            targetMarketplaces: ['intercorp'],
+            tone: 'professional',
+            imageUrls: (conFotos?.images ?? []).map((i) => i.url).filter(Boolean).slice(0, 4),
+            userId: product.owner?.id ?? userId,
+            datosConocidos: datosConocidos(previos, {
+                'Ancho del paquete (cm)': product.packageWidth, 'Largo del paquete (cm)': product.packageLength,
+                'Alto del paquete (cm)': product.packageHeight, 'Peso del paquete (kg)': product.packageWeight,
+            }),
+            htmlExistente: String(previos.descriptionHtml ?? '').trim() || null,
+            categoriasElegidas: Object.fromEntries(Object.entries(categoriasElegidas(product.marketplaceIds as any)).filter(([canal]) => canal === 'intercorp')),
+        });
+        const intercorp = aiContent?.generatedListings?.intercorp ?? {};
+        const completos = (obj: any): Record<string, any> =>
+            Object.fromEntries(Object.entries(obj ?? {}).filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== ''));
+        const atributos = completos(intercorp.attributes);
+        const contenido = completos({ name: intercorp.name, brand: intercorp.brand });
+        const html = String(aiContent?.htmlDescription ?? '').trim();
+        const categoriaId: string | null = aiContent?.categorizedAs?.intercorp_category_id ?? null;
+
+        // Lo que el producto ya tenía de Intercorp manda: la IA solo rellena lo vacío.
+        product.aiAttributes = {
+            ...previos,
+            ...(html && !String(previos.descriptionHtml ?? '').trim() ? { descriptionHtml: html } : {}),
+            intercorp_attributes: { ...atributos, ...completos(previos.intercorp_attributes) },
+            intercorp: { ...contenido, ...completos(previos.intercorp) },
+        } as any;
+        const ids: Record<string, any> = { ...((product.marketplaceIds as any) || {}) };
+        if (categoriaId && !String(ids.intercorp_category_id ?? '').trim()) ids.intercorp_category_id = categoriaId;
+        product.marketplaceIds = ids as any;
+        await this.productRepository.save(product);
+        return {
+            guardado: true,
+            categoriaId: ids.intercorp_category_id ?? null,
+            contenido: (product.aiAttributes as any).intercorp,
+            atributos: (product.aiAttributes as any).intercorp_attributes,
+            faltantes: aiContent?.missingAttributes?.intercorp ?? [],
+        };
+    }
+
     async prepararParaRipley(productId: string, userId: string, opciones: { guardar?: boolean; alGrupo?: boolean } = {}, storeId?: string | null) {
         const product = await this.buscarProducto(productId, userId, storeId, { owner: true });
         // Un grupo de variantes se analiza completo: información general, una foto de cada variante (hasta el límite) y todos los ejes.

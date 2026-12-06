@@ -191,3 +191,20 @@ logos de la competencia…) y la sube a `POST https://us-central1-pe-gcp-marketp
 (token fijo del portal) con `{ base64data, image, file, fileSize, id, name, errorCode }`; la URL que devuelve va en `images[].imageUrl`.
 
 Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ totalQuantity }`. Precio: `PUT {main}/sku/{skuId}/prices`.
+
+### Hecho (2026-12-05), sin probar el envío real
+
+- **Categorías:** `IntercorpCategoryImportService` guarda las 1.373 categorías activas con vector (`POST /categories/intercorp/import`,
+  y solo la primera vez que la IA las necesita). Los atributos de cada categoría se piden a Intercorp al usarla y se guardan 30 días
+  (`ChannelAttributesService.consultarAlCanal`, rama `intercorp`).
+- **IA:** reglas propias (`marketplace.constants.ts`: título en tipo título, color al final, «GENÉRICO»); la descripción es la ficha
+  HTML general (`descriptionHtml`). Se guarda en `aiAttributes.intercorp` (name, brand), `aiAttributes.intercorp_attributes` y
+  `marketplaceIds.intercorp_category_id`. «Preparar para Intercorp»: `POST /products/:id/prepare-intercorp`.
+- **Publicar:** `GET /sync/intercorp/products/:id/publish-preview` (no envía nada) y `POST /sync/intercorp/products/:id/publish`
+  (`confirmar: true`). Exige `INTERCORP_PUBLISH_ENABLED=true` en el servidor. UPC = EAN del producto; si no tiene, se genera un EAN-13
+  interno (empieza con la fecha) y queda guardado como su EAN. La marca tiene que existir en Intercorp. Sube las fotos y crea el
+  producto; el enlace queda «en proceso» con el id que devuelva Intercorp.
+- **Front:** Intercorp en «IA para Productos» y en «Publicar en marketplaces» (vista previa, «Preparar con IA» y envío directo).
+
+**Sin probar:** la respuesta exacta de la subida de fotos (de dónde sale la URL) y la del alta del producto (qué id devuelve). El primer
+envío real es de prueba, con un solo producto.
