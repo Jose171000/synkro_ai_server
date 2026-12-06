@@ -25,7 +25,7 @@ const ATRIBUTOS_YA_CUBIERTOS_FALABELLA = ATRIBUTOS_DE_SISTEMA;
 
 const CANALES_CON_FICHA = ['falabella', 'mercadolibre'];
 /** Ripley y WooCommerce solo se MUESTRAN en la ficha (lo enviado y su estado): sus precios y su contenido aún no se editan desde aquí. */
-const CANALES_QUE_SE_MUESTRAN = [...CANALES_CON_FICHA, 'ripley', 'woocommerce'];
+const CANALES_QUE_SE_MUESTRAN = [...CANALES_CON_FICHA, 'ripley', 'woocommerce', 'intercorp'];
 
 /** Cuentas que se editan en el formulario de precios por canal: todas donde el producto puede estar publicado, con el mismo formato. */
 const CANALES_CON_PRECIO_DE_CUENTA = [...CANALES_CON_FICHA, 'woocommerce', 'ripley'];
@@ -43,6 +43,8 @@ export interface SheetChannel {
     status: string;
     lastError: string | null;
     permalink: string | null;
+    /** Intercorp: la dirección del producto en cada tienda (Plaza Vea, Oechsle, Promart…). */
+    publicLinks?: { tienda: string; nombre: string; url: string }[] | null;
     /** Lo que se envía a ese canal, tal como se envía. */
     sent: Record<string, any>;
     listo: boolean;
@@ -115,7 +117,8 @@ export class ProductSheetService {
         for (const enlace of enlaces) {
             const cuenta = enlace.connection;
             if (!cuenta || cuenta.store?.id !== scope.storeId || !CANALES_QUE_SE_MUESTRAN.includes(enlace.marketplace)) continue;
-            if (enlace.marketplace !== 'ripley' && enlace.marketplace !== 'woocommerce') precios.push(this.preciosDeEnlace(product, enlace, cuenta));
+            // Ripley, WooCommerce e Intercorp no tienen su formulario de precios aquí (a Intercorp todavía no se le envían precios).
+            if (!['ripley', 'woocommerce', 'intercorp'].includes(enlace.marketplace)) precios.push(this.preciosDeEnlace(product, enlace, cuenta));
             const numero = (v: unknown) => (v === null || v === undefined || v === '' ? null : Number(v));
             sincronizacion.push({
                 listingId: enlace.id,
@@ -139,15 +142,18 @@ export class ProductSheetService {
                 connectionId: cuenta.id,
                 account: cuenta.label || cuenta.externalNickname || cuenta.externalUserId,
                 // Un envío a Ripley sin oferta todavía espera su aprobación en el canal.
-                status: enlace.marketplace === 'ripley' && enlace.syncStatus === 'pending' ? 'enviado' : enlace.syncStatus,
+                status: ['ripley', 'intercorp'].includes(enlace.marketplace) && enlace.syncStatus === 'pending' ? 'enviado' : enlace.syncStatus,
                 lastError: enlace.lastError ?? null,
-                permalink: enlace.permalink ?? null,
+                permalink: enlace.permalink ?? enlace.publicLinks?.[0]?.url ?? null,
+                publicLinks: enlace.publicLinks ?? null,
             };
             canales.push(
                 enlace.marketplace === 'falabella'
                     ? await this.hojaFalabella(base, product, attrs, cuenta)
                     : enlace.marketplace === 'ripley'
                         ? await this.hojaRipley(base, product, attrs, enlace)
+                        : enlace.marketplace === 'intercorp'
+                        ? await this.hojaIntercorp(base, product, attrs, enlace)
                         : enlace.marketplace === 'woocommerce'
                             ? this.hojaWoo(base, attrs, cuenta)
                             : this.hojaMeli(base, product, attrs),
@@ -162,6 +168,17 @@ export class ProductSheetService {
                 canales.push(await this.hojaRipley(
                     { linkId: '', pausedByUser: false, marketplace: 'ripley', connectionId: c.id, account: c.label || c.externalNickname || c.externalUserId, status: attrs.ripley_envio ? 'enviado' : 'unpublished', lastError: null, permalink: null } as any,
                     product, attrs, { externalId: '', regularPrice: null, lastStockSynced: null } as any,
+                ));
+            }
+        }
+
+        // Intercorp preparado (por la IA) pero todavía sin publicar: se muestra lo preparado, como con Ripley.
+        if (!canales.some((c) => c.marketplace === 'intercorp') && ((product.marketplaceIds as any)?.intercorp_category_id || attrs.intercorp)) {
+            const cuentas = (await this.sync.getConnections(scope.storeId)).filter((c: any) => c.marketplace === 'intercorp' && c.status === 'active');
+            for (const c of cuentas as any[]) {
+                canales.push(await this.hojaIntercorp(
+                    { linkId: '', pausedByUser: false, marketplace: 'intercorp', connectionId: c.id, account: c.label || c.externalNickname || c.externalUserId, status: 'unpublished', lastError: null, permalink: null, publicLinks: null } as any,
+                    product, attrs, null,
                 ));
             }
         }
@@ -301,6 +318,48 @@ export class ProductSheetService {
             },
             listo: !!(datos.name && categoriaId),
             motivo: !categoriaId ? 'Falta elegir la categoría de Ripley (Publicar → Preparar para Ripley).' : undefined,
+        };
+    }
+
+    /**
+     * Intercorp (solo lectura): lo que el producto tiene en Intercorp (traído al importar) o lo que Synkro preparó para enviarle:
+     * categoría, nombre, marca, UPC, descripción y atributos, y lo que Intercorp muestra hoy de precio y stock.
+     */
+    private async hojaIntercorp(base: Omit<SheetChannel, 'sent' | 'listo' | 'motivo'>, product: Product, attrs: Record<string, any>, enlace: ListingLink | null): Promise<SheetChannel> {
+        const datos = attrs.intercorp ?? {};
+        const ids = (product.marketplaceIds as any) ?? {};
+        const categoriaId: string | null = ids.intercorp_category_id ? String(ids.intercorp_category_id) : null;
+        let ruta: string | null = ids.intercorp_category_path ?? null;
+        const obligatorios = new Set<string>();
+        if (categoriaId) {
+            const filas: { name: string; requiredAttributes: any[] | null }[] = await this.products.manager.query(
+                `SELECT name, "requiredAttributes" FROM marketplace_categories WHERE marketplace = 'intercorp' AND "categoryId" = $1 LIMIT 1`, [categoriaId],
+            ).catch(() => []);
+            ruta = ruta ?? filas[0]?.name ?? null;
+            for (const a of filas[0]?.requiredAttributes ?? []) if (a?.isRequired) obligatorios.add(String(a.name));
+        }
+        const valores: Record<string, any> = attrs.intercorp_attributes ?? {};
+        const descripcion = datos.description ?? attrs.descriptionHtml ?? null;
+        return {
+            ...base,
+            sent: {
+                name: datos.name ?? null,
+                description: descripcion,
+                isHtml: /<[a-z][\s\S]*>/i.test(String(descripcion ?? '')),
+                brand: datos.brand ?? null,
+                upc: attrs.ean ?? attrs.gtin ?? null,
+                categoryId: categoriaId,
+                categoryPath: ruta ? String(ruta).replace(/\/+$/, '').split('/').join(' › ') : null,
+                productId: enlace?.externalId ?? null,
+                channelPrice: enlace?.regularPrice !== null && enlace?.regularPrice !== undefined ? Number(enlace.regularPrice) : null,
+                channelStock: enlace?.lastStockSynced ?? null,
+                attributes: Object.entries(valores)
+                    .filter(([, v]) => v !== null && v !== undefined && String(v).trim() !== '')
+                    .map(([name, value]) => ({ name, label: name, required: obligatorios.has(name), value: String(value) }))
+                    .sort((x, y) => Number(y.required) - Number(x.required)),
+            },
+            listo: !!categoriaId,
+            motivo: !categoriaId ? 'Falta la categoría de Intercorp (Publicar → Intercorp → «Preparar con IA»).' : undefined,
         };
     }
 

@@ -446,6 +446,7 @@ export class EcommerceSyncService implements OnModuleInit {
             }
             await this.guardarEnlace(connection, product, fila);
             if (marketplace === 'ripley') await this.guardarDatosDeRipley(product, fila);
+            if (marketplace === 'intercorp') await this.guardarDatosDeIntercorp(product, fila);
             vinculados.set(fila.sku, product);
             resumen.enlazadas++;
         }
@@ -543,6 +544,40 @@ export class EcommerceSyncService implements OnModuleInit {
         const delCanal = { name: fila.title === fila.sku ? null : fila.title, brand: fila.brand, description: fila.productDescription };
         const nuevos = Object.fromEntries(Object.entries(delCanal).filter(([k, v]) => !!v && !String(previos[k] ?? '').trim()));
         if (Object.keys(nuevos).length) cambios.aiAttributes = { ...attrs, ripley: { ...previos, ...nuevos } };
+
+        if (!Object.keys(cambios).length) return;
+        await this.products.update(product.id, cambios as any);
+        Object.assign(product, cambios);
+    }
+
+    /**
+     * Intercorp: lo que el producto tiene en el Seller Center queda como sus datos de Intercorp (categoría con su ruta, nombre, marca,
+     * descripción y atributos), para verlo en la ficha y para publicar o editar desde Synkro. Solo rellena lo vacío: lo que la persona o
+     * la IA dejaron en Synkro manda. No escribe nada si no hay nada nuevo.
+     */
+    async guardarDatosDeIntercorp(product: Product, fila: ChannelListingRow): Promise<void> {
+        const cambios: Record<string, any> = {};
+        const lleno = (v: unknown) => v !== null && v !== undefined && String(v).trim() !== '';
+
+        const ids: Record<string, any> = (product.marketplaceIds as any) || {};
+        if (fila.categoryCode && !lleno(ids.intercorp_category_id)) {
+            cambios.marketplaceIds = { ...ids, intercorp_category_id: fila.categoryCode, intercorp_category_path: fila.categoryLabel ?? fila.categoryCode };
+        }
+
+        const attrs: Record<string, any> = (product.aiAttributes as any) || {};
+        const c = fila.contenido;
+        const previos: Record<string, any> = attrs.intercorp ?? {};
+        const delCanal = { name: c?.name || fila.title, brand: fila.brand, description: c?.description };
+        const nuevos = Object.fromEntries(Object.entries(delCanal).filter(([k, v]) => lleno(v) && !lleno(previos[k])));
+        const atributosPrevios: Record<string, any> = attrs.intercorp_attributes ?? {};
+        const atributosNuevos = Object.fromEntries(Object.entries(c?.atributos ?? {}).filter(([k, v]) => lleno(v) && !lleno(atributosPrevios[k])));
+        if (Object.keys(nuevos).length || Object.keys(atributosNuevos).length) {
+            cambios.aiAttributes = {
+                ...attrs,
+                ...(Object.keys(nuevos).length ? { intercorp: { ...previos, ...nuevos } } : {}),
+                ...(Object.keys(atributosNuevos).length ? { intercorp_attributes: { ...atributosPrevios, ...atributosNuevos } } : {}),
+            };
+        }
 
         if (!Object.keys(cambios).length) return;
         await this.products.update(product.id, cambios as any);
@@ -699,6 +734,10 @@ export class EcommerceSyncService implements OnModuleInit {
             }
             this.aplicarFila(enlace, fila, canal);
             await this.links.save(enlace);
+            // Intercorp: lo que el producto tiene allá (categoría, nombre, marca, atributos) completa lo que falte en Synkro.
+            if (canal === 'intercorp' && enlace.product) {
+                await this.guardarDatosDeIntercorp(enlace.product, fila).catch((error: any) => console.warn(`[Sync] Datos de Intercorp (${enlace.product.sku}): ${error?.message}`));
+            }
             actualizadas++;
         }
         // Intercorp: completa los enlaces que falten (un producto que vuelve a tener stock aparece en la búsqueda de la tienda).
