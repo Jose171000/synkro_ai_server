@@ -1,4 +1,4 @@
-import { BadRequestException, HttpException, Injectable, Logger } from '@nestjs/common';
+import { BadRequestException, HttpException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { InjectRepository } from '@nestjs/typeorm';
 import { Repository } from 'typeorm';
 import OpenAI from 'openai';
@@ -24,7 +24,7 @@ export function textoDeCategoriaIntercorp(namePath: string): string {
 }
 
 @Injectable()
-export class IntercorpCategoryImportService {
+export class IntercorpCategoryImportService implements OnApplicationBootstrap {
     private readonly logger = new Logger('IntercorpCategorías');
     private readonly openai: OpenAI;
     private importando = false;
@@ -40,10 +40,20 @@ export class IntercorpCategoryImportService {
     }
 
     /**
+     * Al arrancar: si hay una cuenta de Intercorp conectada y faltan categorías (o sus vectores), se traen en segundo plano, sin esperar
+     * a que la IA las necesite. Si no hay cuenta, no hace nada.
+     */
+    onApplicationBootstrap(): void {
+        if (process.env.NODE_ENV === 'test' || process.env.JEST_WORKER_ID) return;
+        const espera = setTimeout(() => void this.asegurarImportadas(null), 60_000);
+        espera.unref?.();
+    }
+
+    /**
      * La primera vez que la IA necesita categorías de Intercorp y no hay ninguna guardada, las trae (unos segundos de lectura y un
      * minuto de vectores). Si ya hay, no hace nada. Nunca lanza: sin categorías la IA simplemente no elige una.
      */
-    async asegurarImportadas(userId: string): Promise<void> {
+    async asegurarImportadas(userId: string | null): Promise<void> {
         try {
             const [{ n, sin }] = await this.categoryRepository.query(
                 `SELECT COUNT(embedding)::int AS n, (COUNT(*) - COUNT(embedding))::int AS sin FROM marketplace_categories WHERE marketplace = 'intercorp'`,
@@ -51,20 +61,25 @@ export class IntercorpCategoryImportService {
             if (this.importando) return;
             // Sin ninguna con vector, se espera (la IA no tendría dónde buscar). Si solo faltan algunas (una importación que se cortó),
             // se completan en segundo plano: la búsqueda ya funciona con las demás.
-            if (n === 0) await this.importar(userId);
+            if (n === 0) {
+                const [{ cuentas }] = await this.categoryRepository.query(`SELECT COUNT(*)::int AS cuentas FROM marketplace_connections WHERE marketplace = 'intercorp' AND status = 'active'`);
+                if (!cuentas) return;
+                this.logger.log('No hay categorías de Intercorp guardadas: se traen ahora.');
+                await this.importar(userId);
+            }
             else if (sin > 0) void this.importar(userId).catch((e) => this.logger.warn(`No se completaron los vectores de Intercorp: ${e?.message}`));
         } catch (error: any) {
             this.logger.warn(`No se pudieron traer las categorías de Intercorp: ${error?.message}`);
         }
     }
 
-    async importar(userId: string) {
+    async importar(userId: string | null) {
         if (this.importando) throw new BadRequestException('Ya hay una importación de categorías de Intercorp en curso.');
         this.importando = true;
         try {
             // El árbol es el mismo para todos los vendedores: sirve la cuenta del usuario o cualquiera activa.
             const cuenta =
-                (await this.connections.findOne({ where: { marketplace: 'intercorp', status: 'active', owner: { id: userId } } as any })) ??
+                (userId ? await this.connections.findOne({ where: { marketplace: 'intercorp', status: 'active', owner: { id: userId } } as any }) : null) ??
                 (await this.connections.findOne({ where: { marketplace: 'intercorp', status: 'active' } as any }));
             if (!cuenta) throw new BadRequestException('No hay ninguna cuenta de Intercorp conectada para traer sus categorías.');
             const valida = await this.sync.getValidConnectionById(cuenta.id);
