@@ -14,6 +14,7 @@ import {
     enlaceDeBusquedaPublica, fechaDeFiltroIntercorp, filasDeProductoIntercorp, nombreDeTiendaIntercorp, normalizarCorreoDeIntercorp,
     normalizarPedidoIntercorp, WEB_DE_TIENDA,
 } from './intercorp-mapping';
+import { calcularStockIntercorp } from './producto-intercorp';
 
 /** Acceso (login y renovación del token). */
 const API_ACCESO = 'https://prd.api.sellercenter.pe/sellercenter';
@@ -396,8 +397,46 @@ export class IntercorpApiService implements ChannelClient {
         }
     }
 
-    /** Apagado: mandar stock y precio a Intercorp todavía no se probó con una cuenta real. */
-    async setInventory(): Promise<void> {
-        throw new BadRequestException('Enviar stock y precio a Intercorp todavía no está disponible: por ahora Synkro solo lee esa cuenta.');
+    /** PUT autenticado (escritura). Si la sesión venció, entra de nuevo una vez. El error lleva lo que respondió Intercorp. */
+    private async put<T = any>(auth: ChannelAuth, url: string, cuerpo: unknown): Promise<T> {
+        const enviar = async (token: string) => (await axios.put<T>(url, cuerpo, {
+            headers: { Accept: 'application/json', 'Content-Type': 'application/json', Authorization: `Bearer ${token}`, 'Accept-Language': 'es-ES' },
+            timeout: TIMEOUT_MS, maxRedirects: 0,
+        })).data;
+        try {
+            return await enviar(await this.token(auth));
+        } catch (error: any) {
+            if (error instanceof BadRequestException) throw error;
+            if (error?.response?.status === 401) {
+                try { return await enviar(await this.token(auth, true)); } catch (otra: any) { error = otra; }
+            }
+            const data = error?.response?.data;
+            const detalle = typeof data === 'object' ? JSON.stringify(data).slice(0, 400) : String(data ?? '').slice(0, 300);
+            this.logger.warn(`Intercorp: PUT ${url} falló (HTTP ${error?.response?.status}): ${detalle}`);
+            throw new BadRequestException(`Intercorp no aceptó el cambio: ${data?.message ?? data?.errorMessage ?? describirErrorIntercorp(error)}`);
+        }
+    }
+
+    /**
+     * Stock de un producto en Intercorp. Intercorp no tiene variantes: el producto enlazado tiene un solo SKU. Antes de escribir se lee
+     * el producto (para no tocar otro) y su stock reservado: Intercorp guarda un total del que descuenta lo reservado para pedidos en
+     * curso, y esas ventas Synkro ya las descontó, así que el total que se envía es el stock de Synkro más lo reservado.
+     * El precio todavía no se envía.
+     */
+    async setInventory(
+        auth: ChannelAuth,
+        target: { externalId: string; variationId: string | null; sku?: string },
+        values: { stock: number | null; price?: number | null },
+    ): Promise<void> {
+        if (values.stock === null || values.stock === undefined) return;
+        if (!target.externalId) throw new BadRequestException('La publicación de Intercorp no tiene el id del producto: vuelve a importar desde Intercorp.');
+        const producto = await this.get<any>(auth, `${API_PRINCIPAL}/products/${encodeURIComponent(target.externalId)}`);
+        const datos = producto?.data ?? producto;
+        if (String(datos?.id ?? '') !== String(target.externalId)) {
+            throw new BadRequestException(`Intercorp no devolvió el producto ${target.externalId}. No se envió nada.`);
+        }
+        const objetivo = calcularStockIntercorp(datos, values.stock);
+        await this.put(auth, `${API_PRINCIPAL}/sku/inventories/${encodeURIComponent(objetivo.skuId)}`, { totalQuantity: objetivo.totalQuantity });
+        this.logger.log(`Intercorp: stock de ${target.externalId} (SKU ${objetivo.skuId}) = ${values.stock} disponibles + ${objetivo.reservado} reservados.`);
     }
 }

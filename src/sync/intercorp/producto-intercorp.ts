@@ -252,3 +252,20 @@ export function firmaDeCategoriaIntercorp(lista: AtributoIntercorp[], tiendas: T
     const lugares = tiendas.map((t) => `${t.id}|${t.accountName}`).sort();
     return createHash('sha256').update(JSON.stringify({ atributos, lugares })).digest('hex');
 }
+
+/** El SKU al que se manda el stock y el total que se le pone (disponible de Synkro + lo reservado en Intercorp). */
+export function calcularStockIntercorp(producto: any, stockDeSynkro: number): { skuId: string; totalQuantity: number; reservado: number } {
+    const skus: any[] = Array.isArray(producto?.skus) ? producto.skus.filter((s: any) => s?.id) : [];
+    if (skus.length !== 1) throw new Error(`El producto de Intercorp tiene ${skus.length} SKU; Synkro espera uno solo. No se envió nada.`);
+    const reservado = Math.max(0, Math.trunc(Number(skus[0]?.inventory?.reservedQuantity) || 0));
+    const disponible = Math.max(0, Math.trunc(Number(stockDeSynkro) || 0));
+    return { skuId: String(skus[0].id), totalQuantity: disponible + reservado, reservado };
+}
+
+/** Piloto: solo se manda el stock de los SKU de INTERCORP_PUSH_SKUS (separados por coma; «*» = todos). */
+export function skuPermitidoParaIntercorp(sku: string, lista: string | undefined = process.env.INTERCORP_PUSH_SKUS): boolean {
+    const texto = (lista ?? '').trim();
+    if (!texto) return false;
+    if (texto === '*') return true;
+    return texto.split(',').map((x) => x.trim()).filter(Boolean).includes(sku);
+}

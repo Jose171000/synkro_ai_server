@@ -192,6 +192,14 @@ logos de la competencia…) y la sube a `POST https://us-central1-pe-gcp-marketp
 
 Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ totalQuantity }`. Precio: `PUT {main}/sku/{skuId}/prices`.
 
+### Envío de stock (2026-12-06), sin probar con la cuenta real
+
+- `IntercorpApiService.setInventory`: lee `GET {main}/products/{externalId}` (tiene que ser el producto enlazado y tener un solo SKU) y
+  escribe `PUT {main}/sku/inventories/{skuId}` con `{ totalQuantity: stock de Synkro + reservedQuantity }`. Lo reservado son pedidos en
+  curso que Synkro ya descontó; sin sumarlo se restarían dos veces.
+- Se enciende con `INTERCORP_PUSH_ENABLED=true` y, mientras se prueba, solo para los SKU de `INTERCORP_PUSH_SKUS` (coma; `*` = todos).
+- Un cambio solo de precio o descuento no sale hacia Intercorp (el precio todavía no se envía).
+
 ### Hecho (2026-12-05), sin probar el envío real
 
 - **Categorías:** `IntercorpCategoryImportService` guarda las 1.373 categorías activas con vector (`POST /categories/intercorp/import`,

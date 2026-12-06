@@ -24,6 +24,7 @@ import { normalizarCorreoDeIntercorp, WEB_DE_TIENDA } from '../intercorp/interco
 import type { RelacionElegida } from '../intercorp/relaciones-intercorp';
 import { planearGruposDeRipley } from '../ripley/variantes-ripley';
 import { armarOfertaParaEnviar, resumenDeCambios, ripleyEnviaPrecio, skuPermitidoParaRipley } from '../ripley/ripley-oferta';
+import { skuPermitidoParaIntercorp } from '../intercorp/producto-intercorp';
 import type { ColoresDeFamilia, FamiliaParaColores } from '../../ai/product-vision.service';
 
 /** Cuántas familias se miran con IA por petición (cada una es una llamada de visión). */
@@ -50,8 +51,11 @@ const NOMBRES: Record<EcommerceChannel, string> = { woocommerce: 'WooCommerce', 
  */
 const ripleyPuedeEscribir = () => process.env.RIPLEY_PUSH_ENABLED === 'true';
 
-/** Intercorp (sin API oficial) por ahora solo se lee: el envío de stock y precio no está programado todavía. */
-const intercorpPuedeEscribir = () => false;
+/**
+ * Intercorp (sin API oficial): el envío de stock se enciende con INTERCORP_PUSH_ENABLED=true y, mientras se prueba, solo sale para los
+ * SKU de INTERCORP_PUSH_SKUS («*» = todos). El precio todavía no se envía.
+ */
+const intercorpPuedeEscribir = () => process.env.INTERCORP_PUSH_ENABLED === 'true';
 
 /** Por debajo de estas unidades se avisa que un producto se agota. */
 const LOW_STOCK_THRESHOLD = 5;
@@ -122,7 +126,7 @@ export class EcommerceSyncService implements OnModuleInit {
                     canal === 'ripley' && !ripleyPuedeEscribir()
                         ? Promise.resolve({ omitido: 'El envío a Ripley está apagado: el cambio no se mandó a Ripley.' })
                         : canal === 'intercorp' && !intercorpPuedeEscribir()
-                            ? Promise.resolve({ omitido: 'Intercorp todavía solo se lee: el cambio no se mandó a Intercorp.' })
+                            ? Promise.resolve({ omitido: 'El envío a Intercorp está apagado: el cambio no se mandó a Intercorp.' })
                             : this.pushInventory(canal, productId, connectionId, opciones)
                 ),
             });
@@ -843,9 +847,18 @@ export class EcommerceSyncService implements OnModuleInit {
         });
         if (!product || !link || !link.connection) return;
         const esRipley = canal === 'ripley';
+        const esIntercorp = canal === 'intercorp';
+        if (esIntercorp) {
+            if (!skuPermitidoParaIntercorp(product.sku)) {
+                console.log(`[Sync] Intercorp: el SKU ${product.sku} no está en INTERCORP_PUSH_SKUS; no se envió nada.`);
+                return { omitido: `El SKU ${product.sku} todavía no está habilitado para enviar a Intercorp (prueba): el cambio no se mandó a Intercorp.` };
+            }
+            // Solo un cambio que lleva stock sale hacia Intercorp (el precio todavía no se envía).
+            if (opciones && (opciones.conStock === false || ((opciones.conPrecio || opciones.conDescuento) && !opciones.conStock))) return { omitido: 'El envío de precios a Intercorp todavía no está disponible: el cambio de precio no se mandó.' };
+        }
         // Un cambio de descuento manda solo el descuento: ni el stock ni el precio de lista se tocan.
         let conDescuento = esRipley && !!opciones?.conDescuento && !!opciones?.descuento;
-        let conPrecio = esRipley ? !!opciones?.conPrecio && !conDescuento : true;
+        let conPrecio = esRipley ? !!opciones?.conPrecio && !conDescuento : !esIntercorp;
         const conStock = esRipley ? (opciones?.conStock ?? (!conPrecio && !conDescuento)) : true;
         if (esRipley) {
             // Solo salen los SKU de la lista RIPLEY_PUSH_SKUS («*» = todos); el precio solo si RIPLEY_PUSH_PRICE=true.
