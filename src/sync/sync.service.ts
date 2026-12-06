@@ -5790,6 +5790,7 @@ export class SyncService implements OnModuleInit {
             accountLabel: l.connection?.label || l.connection?.externalNickname || null,
             externalId: l.externalId,
             permalink: l.permalink,
+            publicLinks: l.publicLinks ?? null,
             syncStatus: l.syncStatus,
             pausedByUser: l.pausedByUser,
             lastStockSynced: l.lastStockSynced,

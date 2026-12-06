@@ -99,6 +99,10 @@ export class ListingLink {
     @Column({ type: 'varchar', nullable: true })
     variationId: string | null;
 
+    /** Direcciones públicas cuando la publicación se ve en varias tiendas (Intercorp: Plaza Vea, Oechsle, Promart). */
+    @Column({ type: 'jsonb', nullable: true })
+    publicLinks: { tienda: string; nombre: string; url: string }[] | null;
+
     @Column({ type: 'timestamptz', nullable: true })
     lastSyncedAt: Date;
 

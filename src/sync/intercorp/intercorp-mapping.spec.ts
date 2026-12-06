@@ -147,3 +147,22 @@ describe('Intercorp: utilidades', () => {
         expect(fechaDeFiltroIntercorp(new Date('2026-12-05T06:00:00Z'))).toBe('2026-12-05');
     });
 });
+
+describe('Intercorp: enlaces públicos', () => {
+    const { enlaceDeBusquedaPublica } = require('./intercorp-mapping');
+    it('toma la ficha de la búsqueda pública solo si es de esa tienda y por https', () => {
+        const r = [{ link: 'https://www.oechsle.pe/mini-parlante---negro-1002021784/p' }];
+        expect(enlaceDeBusquedaPublica(r, 'www.oechsle.pe')).toBe('https://www.oechsle.pe/mini-parlante---negro-1002021784/p');
+        expect(enlaceDeBusquedaPublica(r, 'www.promart.pe')).toBeNull();
+        expect(enlaceDeBusquedaPublica([{ link: 'http://www.oechsle.pe/x/p' }], 'www.oechsle.pe')).toBeNull();
+        expect(enlaceDeBusquedaPublica([], 'www.oechsle.pe')).toBeNull();
+        expect(enlaceDeBusquedaPublica({ error: 1 }, 'www.oechsle.pe')).toBeNull();
+    });
+
+    it('cada fila trae la cuenta y las tiendas donde está aprobada', () => {
+        const f = filasDeProductoIntercorp(producto({}, { marketplaceStatus: [{ accountName: 'plazavea', status: 'APPROVED' }, { accountName: 'promart', status: 'PENDING' }] })).filas[0];
+        expect(f.cuenta).toBe('TIENDAPRUEBA');
+        expect(f.tiendas).toEqual(['plazavea']);
+        expect(f.productSku).toBe('1792012985144');
+    });
+});

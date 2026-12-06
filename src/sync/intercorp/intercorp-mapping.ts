@@ -40,6 +40,29 @@ const TIENDAS: Record<string, string> = {
     realplaza: 'Real Plaza',
     'fp-inkafarma': 'InkaFarma',
 };
+/**
+ * Dónde se ve cada tienda de Intercorp (todas corren sobre VTEX, con buscador público). Cord Oechsle se vende en la web de Oechsle;
+ * InkaFarma y Real Plaza no se buscan todavía (otra plataforma o dirección sin confirmar).
+ */
+export const WEB_DE_TIENDA: Record<string, string> = {
+    plazavea: 'www.plazavea.com.pe',
+    oechsle: 'www.oechsle.pe',
+    promart: 'www.promart.pe',
+};
+
+/** La dirección de la ficha en la búsqueda pública de una tienda, solo si es de esa misma tienda y por https. */
+export function enlaceDeBusquedaPublica(respuesta: unknown, dominio: string): string | null {
+    const lista = Array.isArray(respuesta) ? respuesta : [];
+    for (const p of lista) {
+        const url = typeof p?.link === 'string' ? p.link : '';
+        try {
+            const u = new URL(url);
+            if (u.protocol === 'https:' && u.hostname === dominio) return url;
+        } catch { /* sigue */ }
+    }
+    return null;
+}
+
 export const nombreDeTiendaIntercorp = (codigo: unknown): string | null => {
     const c = texto(codigo);
     return c ? TIENDAS[c.toLowerCase()] ?? c : null;
@@ -130,6 +153,11 @@ export function filasDeProductoIntercorp(producto: any): { filas: ChannelListing
             images: imagenes,
             currency: 'PEN',
             productSku: texto(s?.id),
+            cuenta: texto(producto?.accountName),
+            tiendas: (Array.isArray(s?.marketplaceStatus) ? s.marketplaceStatus : [])
+                .filter((t: any) => String(t?.status ?? '').toUpperCase() === 'APPROVED')
+                .map((t: any) => String(t?.accountName ?? '').trim())
+                .filter(Boolean),
             ...(texto(producto?.category?.id) ? { categoryCode: texto(producto?.category?.id), categoryLabel: categoria } : {}),
             ...(contenido.brand ? { brand: contenido.brand } : {}),
             contenido,

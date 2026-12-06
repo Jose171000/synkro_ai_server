@@ -72,6 +72,9 @@ export interface ChannelListingRow {
     parentSku?: string | null;
     /** Intercorp: el UPC del producto en el portal (su único código). `sku` lleva el SKU de Synkro al que corresponde. */
     upc?: string | null;
+    /** Intercorp: la cuenta del vendedor («MAGNUSIMPORT») y las tiendas donde el producto está aprobado («plazavea», «oechsle»…). */
+    cuenta?: string | null;
+    tiendas?: string[];
 }
 
 export interface ChannelListingsResult {

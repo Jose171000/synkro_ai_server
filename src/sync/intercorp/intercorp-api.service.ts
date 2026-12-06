@@ -10,7 +10,10 @@ import {
     ChannelOrdersQuery,
     ChannelOrdersResult,
 } from '../channels/channel-types';
-import { fechaDeFiltroIntercorp, filasDeProductoIntercorp, normalizarCorreoDeIntercorp, normalizarPedidoIntercorp } from './intercorp-mapping';
+import {
+    enlaceDeBusquedaPublica, fechaDeFiltroIntercorp, filasDeProductoIntercorp, nombreDeTiendaIntercorp, normalizarCorreoDeIntercorp,
+    normalizarPedidoIntercorp, WEB_DE_TIENDA,
+} from './intercorp-mapping';
 
 /** Acceso (login y renovación del token). */
 const API_ACCESO = 'https://prd.api.sellercenter.pe/sellercenter';
@@ -235,6 +238,33 @@ export class IntercorpApiService implements ChannelClient {
         }
         orders.sort((a, b) => b.orderDate.getTime() - a.orderDate.getTime());
         return { orders: orders.slice(0, query.max), incompleto };
+    }
+
+    /**
+     * La dirección pública del producto en cada tienda donde está aprobado. Las tiendas son VTEX: su búsqueda pública encuentra el
+     * producto por su referencia, que es «CUENTA-idDelSku». No usa la sesión del vendedor. Un producto agotado no sale en la búsqueda:
+     * esa tienda queda sin enlace (y se conserva el que se hubiera encontrado antes).
+     */
+    async enlacesPublicos(cuenta: string, skuId: string, tiendas: string[]): Promise<{ tienda: string; nombre: string; url: string }[]> {
+        if (!cuenta || !skuId) return [];
+        const salida: { tienda: string; nombre: string; url: string }[] = [];
+        for (const tienda of [...new Set(tiendas)]) {
+            const dominio = WEB_DE_TIENDA[tienda];
+            if (!dominio) continue;
+            try {
+                const { data } = await axios.get(`https://${dominio}/api/catalog_system/pub/products/search`, {
+                    params: { fq: `alternateIds_RefId:${cuenta}-${skuId}` },
+                    headers: { Accept: 'application/json' },
+                    timeout: 10_000,
+                    maxRedirects: 0,
+                });
+                const url = enlaceDeBusquedaPublica(data, dominio);
+                if (url) salida.push({ tienda, nombre: nombreDeTiendaIntercorp(tienda) ?? tienda, url });
+            } catch (error: any) {
+                this.logger.warn(`Intercorp: no se pudo buscar el enlace en ${dominio} (${error?.message}).`);
+            }
+        }
+        return salida;
     }
 
     /** Apagado: mandar stock y precio a Intercorp todavía no se probó con una cuenta real. */

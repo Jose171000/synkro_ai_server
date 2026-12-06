@@ -26,6 +26,8 @@ export interface ResumenDeProducto {
         statusLabel: string;
         error: string | null;
         permalink: string | null;
+        /** Varias tiendas desde una sola publicación (Intercorp): la dirección en cada una. */
+        publicLinks: { tienda: string; nombre: string; url: string }[] | null;
     }[];
     completeness: {
         ready: boolean;
@@ -51,6 +53,7 @@ function canalesDe(links: ListingLink[]): ResumenDeProducto['channels'] {
             statusLabel: estadoDeCanal(l),
             error: l.lastError ?? null,
             permalink: l.permalink ?? null,
+            publicLinks: l.publicLinks ?? null,
         }));
 }
 

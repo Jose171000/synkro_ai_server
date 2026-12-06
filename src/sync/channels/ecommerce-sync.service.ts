@@ -20,7 +20,7 @@ import { WooApiService } from '../woo/woo-api.service';
 import { ShopifyApiService } from '../shopify/shopify-api.service';
 import { RipleyApiService } from '../ripley/ripley-api.service';
 import { IntercorpApiService } from '../intercorp/intercorp-api.service';
-import { normalizarCorreoDeIntercorp } from '../intercorp/intercorp-mapping';
+import { normalizarCorreoDeIntercorp, WEB_DE_TIENDA } from '../intercorp/intercorp-mapping';
 import type { RelacionElegida } from '../intercorp/relaciones-intercorp';
 import { planearGruposDeRipley } from '../ripley/variantes-ripley';
 import { armarOfertaParaEnviar, resumenDeCambios, ripleyEnviaPrecio, skuPermitidoParaRipley } from '../ripley/ripley-oferta';
@@ -450,6 +450,12 @@ export class EcommerceSyncService implements OnModuleInit {
             resumen.enlazadas++;
         }
 
+        // Intercorp: la dirección de cada producto en Plaza Vea, Oechsle y Promart (búsqueda pública de cada tienda).
+        if (marketplace === 'intercorp' && !options.dryRun && !options.soloCompletar && vinculados.size) {
+            await this.completarEnlacesIntercorp(connection, lectura.rows, 300)
+                .catch((error: any) => console.warn(`[Sync] Enlaces públicos de Intercorp: ${error?.message}`));
+        }
+
         // En las tiendas web no se repiten las familias ya agrupadas, y no se mueve un producto que ya está en otro grupo.
         let porAplicar = grupos;
         if (marketplace !== 'ripley' && grupos.length && resumen.variantes) {
@@ -695,7 +701,44 @@ export class EcommerceSyncService implements OnModuleInit {
             await this.links.save(enlace);
             actualizadas++;
         }
+        // Intercorp: completa los enlaces que falten (un producto que vuelve a tener stock aparece en la búsqueda de la tienda).
+        if (canal === 'intercorp') {
+            await this.completarEnlacesIntercorp(connection, lectura.rows, 30)
+                .catch((error: any) => console.warn(`[Sync] Enlaces públicos de Intercorp: ${error?.message}`));
+        }
         return { revisadas: enlaces.length, actualizadas, ausentes };
+    }
+
+    /**
+     * Intercorp publica el mismo producto en varias tiendas (Plaza Vea, Oechsle, Promart): se guarda la dirección de cada una en las
+     * que está aprobado. Solo se consulta lo que falta, y como mucho `tope` publicaciones por pasada. Un enlace ya encontrado se
+     * conserva aunque el producto se agote (las tiendas ocultan lo agotado de su búsqueda); se quita si deja de estar aprobado allí.
+     */
+    private async completarEnlacesIntercorp(connection: MarketplaceConnection, filas: ChannelListingRow[], tope: number): Promise<void> {
+        const enlaces = await this.links.find({ where: { connection: { id: connection.id }, marketplace: 'intercorp' } });
+        const porId = new Map(filas.map((f) => [String(f.externalId), f]));
+        const orden = Object.keys(WEB_DE_TIENDA);
+        const cliente = this.clientOf('intercorp') as IntercorpApiService;
+        let consultas = 0;
+        for (const enlace of enlaces) {
+            const fila = porId.get(String(enlace.externalId));
+            if (!fila) continue;
+            const tiendas = fila.tiendas ?? [];
+            const previos = enlace.publicLinks ?? [];
+            const vigentes = previos.filter((l) => tiendas.includes(l.tienda));
+            const faltan = tiendas.filter((t) => WEB_DE_TIENDA[t] && !vigentes.some((l) => l.tienda === t));
+            if (!faltan.length && vigentes.length === previos.length) continue;
+            let nuevos: { tienda: string; nombre: string; url: string }[] = [];
+            if (faltan.length && consultas < tope) {
+                consultas++;
+                nuevos = await cliente.enlacesPublicos(fila.cuenta ?? '', fila.productSku ?? '', faltan);
+            }
+            const todos = [...vigentes, ...nuevos].sort((a, b) => orden.indexOf(a.tienda) - orden.indexOf(b.tienda));
+            if (todos.length === previos.length && todos.every((l, i) => l.url === previos[i]?.url)) continue;
+            enlace.publicLinks = todos.length ? todos : null;
+            enlace.permalink = (todos[0]?.url ?? null) as any;
+            await this.links.save(enlace);
+        }
     }
 
     /** Los productos de la tienda que ya se enviaron a esta cuenta de Ripley y todavía no tienen publicación se registran como «en proceso». */
