@@ -42,7 +42,10 @@ export class IntercorpRelacionesService {
 
     private async catalogo(scope: SyncScope): Promise<ProductoDeCatalogo[]> {
         const productos = await this.products.createQueryBuilder('p')
-            .select(['p.id', 'p.sku', 'p.name', 'p.variantValues', 'p.price', 'p.images', 'p.aiAttributes'])
+            // Las fotos son otra tabla: se unen (pedir 'p.images' como columna hace fallar la consulta).
+            .select(['p.id', 'p.sku', 'p.name', 'p.variantValues', 'p.price', 'p.aiAttributes'])
+            .leftJoin('p.images', 'img')
+            .addSelect(['img.id', 'img.url'])
             .where('(p."storeId" = :storeId OR (p."storeId" IS NULL AND p."ownerId" = :userId))', { storeId: scope.storeId, userId: scope.userId })
             .andWhere("COALESCE(p.sku, '') <> ''")
             .getMany();
