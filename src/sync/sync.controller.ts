@@ -104,12 +104,11 @@ export class SyncController {
         private readonly categoriasBloqueadas: CategoriasBloqueadasService,
     ) { }
 
-    // ── Categorías de Falabella que la tienda no puede usar (solo superadmin) ──
+    // ── Categorías de Falabella que la tienda no puede usar (quien puede conectar canales en ESA tienda) ──
 
     @Get('falabella/blocked-categories')
     @ApiBearerAuth()
-    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
     @RequirePermission('canales.conectar')
     @ApiOperation({ summary: 'Categorías de Falabella bloqueadas para la tienda' })
     listBlockedCategories(@Req() req) {
@@ -118,8 +117,7 @@ export class SyncController {
 
     @Post('falabella/blocked-categories')
     @ApiBearerAuth()
-    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
     @RequirePermission('canales.conectar')
     @ApiOperation({ summary: 'Bloquea a mano una categoría de Falabella para la tienda' })
     async blockCategory(@Body() dto: BloquearCategoriaDto, @Req() req) {
@@ -130,8 +128,7 @@ export class SyncController {
 
     @Delete('falabella/blocked-categories/:categoryId')
     @ApiBearerAuth()
-    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard, RolesGuard)
-    @Roles(UserRole.ADMIN)
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
     @RequirePermission('canales.conectar')
     @ApiOperation({ summary: 'Vuelve a habilitar una categoría de Falabella para la tienda y dice qué productos la habían perdido' })
     unblockCategory(@Param('categoryId') categoryId: string, @Req() req) {

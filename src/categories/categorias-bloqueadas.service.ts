@@ -67,7 +67,7 @@ export class CategoriasBloqueadasService {
 
     /**
      * Falabella rechazó la categoría para la tienda. Si la tienda ya tiene fichas publicadas en ella no se bloquea sola: queda «por
-     * decidir» y se avisa al superadmin. Si no, se bloquea.
+     * decidir» y se avisa al superadmin y al dueño de la tienda. Si no, se bloquea.
      */
     async anotarRechazo(storeId: string, datos: { categoryId: string; reason?: string | null; sku?: string | null }): Promise<'bloqueada' | 'por_decidir'> {
         const categoryId = String(datos.categoryId).trim();
@@ -102,9 +102,12 @@ export class CategoriasBloqueadasService {
     private async avisarPorDecidir(storeId: string, ruta: string, categoryId: string, sku?: string | null) {
         try {
             const admins = await this.usuarios?.find({ where: { role: UserRole.ADMIN, isActive: true } as any }) ?? [];
-            const tienda = (await this.productos.query('SELECT name FROM stores WHERE id = $1', [storeId]))?.[0]?.name ?? 'una tienda';
-            for (const admin of admins) {
-                await this.avisos?.notify(admin.id, {
+            const fila = (await this.productos.query('SELECT name, "ownerId" FROM stores WHERE id = $1', [storeId]))?.[0];
+            const tienda = fila?.name ?? 'una tienda';
+            // También decide el dueño de la tienda: el apartado es suyo.
+            const destinatarios = [...new Set([...admins.map((a) => a.id), fila?.ownerId].filter(Boolean))] as string[];
+            for (const destinatario of destinatarios) {
+                await this.avisos?.notify(destinatario, {
                     type: 'publish-error', severity: 'warning', marketplace: 'falabella', storeId,
                     title: `Categoría por decidir en ${tienda}`,
                     body: `Falabella rechazó «${ruta}» (${categoryId})${sku ? ` con ${sku}` : ''}, pero la tienda ya publica en ella. Decide en Marketplaces › Categorías bloqueadas.`.slice(0, 500),
