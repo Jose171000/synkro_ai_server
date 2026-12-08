@@ -16,11 +16,12 @@ describe('Intercorp: stock que se envía', () => {
         expect(() => calcularStockIntercorp({ skus: [{ id: 'a' }, { id: 'b' }] }, 1)).toThrow('2 SKU');
     });
 
-    it('piloto: solo los SKU de la lista, «*» = todos, vacío = ninguno', () => {
+    it('todos salen salvo que la lista limite a algunos', () => {
         expect(skuPermitidoParaIntercorp('A1', 'A1, B2')).toBe(true);
         expect(skuPermitidoParaIntercorp('C3', 'A1, B2')).toBe(false);
         expect(skuPermitidoParaIntercorp('C3', '*')).toBe(true);
-        expect(skuPermitidoParaIntercorp('C3', '')).toBe(false);
+        expect(skuPermitidoParaIntercorp('C3', '')).toBe(true);
+        expect(skuPermitidoParaIntercorp('C3', undefined)).toBe(true);
     });
 
     it('lee el producto enlazado y escribe el total en su SKU; no toca otro producto', async () => {

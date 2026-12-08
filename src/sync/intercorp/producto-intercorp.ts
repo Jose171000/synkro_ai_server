@@ -262,10 +262,10 @@ export function calcularStockIntercorp(producto: any, stockDeSynkro: number): { 
     return { skuId: String(skus[0].id), totalQuantity: disponible + reservado, reservado };
 }
 
-/** Piloto: solo se manda el stock de los SKU de INTERCORP_PUSH_SKUS (separados por coma; «*» = todos). */
+/** Todos los SKU salen, salvo que INTERCORP_PUSH_SKUS limite a algunos (separados por coma; vacío o «*» = todos). */
 export function skuPermitidoParaIntercorp(sku: string, lista: string | undefined = process.env.INTERCORP_PUSH_SKUS): boolean {
     const texto = (lista ?? '').trim();
-    if (!texto) return false;
+    if (!texto) return true;
     if (texto === '*') return true;
     return texto.split(',').map((x) => x.trim()).filter(Boolean).includes(sku);
 }

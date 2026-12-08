@@ -52,10 +52,10 @@ const NOMBRES: Record<EcommerceChannel, string> = { woocommerce: 'WooCommerce', 
 const ripleyPuedeEscribir = () => process.env.RIPLEY_PUSH_ENABLED === 'true';
 
 /**
- * Intercorp (sin API oficial): el envío de stock se enciende con INTERCORP_PUSH_ENABLED=true y, mientras se prueba, solo sale para los
- * SKU de INTERCORP_PUSH_SKUS («*» = todos). El precio todavía no se envía.
+ * Intercorp (sin API oficial): el stock se envía a todos los productos enlazados. Solo se apaga con INTERCORP_PUSH_ENABLED=false
+ * (o se limita a unos SKU con INTERCORP_PUSH_SKUS) si algo sale mal. El precio todavía no se envía.
  */
-const intercorpPuedeEscribir = () => process.env.INTERCORP_PUSH_ENABLED === 'true';
+const intercorpPuedeEscribir = () => process.env.INTERCORP_PUSH_ENABLED !== 'false';
 
 /** Por debajo de estas unidades se avisa que un producto se agota. */
 const LOW_STOCK_THRESHOLD = 5;

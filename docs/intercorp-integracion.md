@@ -197,7 +197,7 @@ Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ total
 - `IntercorpApiService.setInventory`: lee `GET {main}/products/{externalId}` (tiene que ser el producto enlazado y tener un solo SKU) y
   escribe `PUT {main}/sku/inventories/{skuId}` con `{ totalQuantity: stock de Synkro + reservedQuantity }`. Lo reservado son pedidos en
   curso que Synkro ya descontó; sin sumarlo se restarían dos veces.
-- Se enciende con `INTERCORP_PUSH_ENABLED=true` y, mientras se prueba, solo para los SKU de `INTERCORP_PUSH_SKUS` (coma; `*` = todos).
+- Encendido para todos los productos enlazados (decisión del usuario, 2026-12-08). Se apaga con `INTERCORP_PUSH_ENABLED=false` o se limita con `INTERCORP_PUSH_SKUS`.
 - Un cambio solo de precio o descuento no sale hacia Intercorp (el precio todavía no se envía).
 
 ### Hecho (2026-12-05), sin probar el envío real
