@@ -49,11 +49,14 @@ export function normalizarSitioWoo(site: string): string {
     return `${url.protocol}//${url.host.toLowerCase()}${ruta}`;
 }
 
+/** Ningún mensaje que salga hacia la persona o los registros lleva una clave de WooCommerce. */
+const sinClaves = (s: string) => s.replace(/\b(c[ks])_[0-9a-zA-Z]{8,}/g, '$1_…');
+
 /** Qué página devolvió la tienda en lugar de datos: el título suele delatar al firewall (Cloudflare, Wordfence, Imunify…). */
 export function resumenHtml(data: any, status?: number): string {
     const cuerpo = typeof data === 'string' ? data : '';
     const titulo = cuerpo.match(/<title[^>]*>([^<]{1,120})<\/title>/i)?.[1]?.replace(/\s+/g, ' ').trim();
-    return `HTTP ${status ?? '?'}${titulo ? `, página «${titulo}»` : ''}`;
+    return sinClaves(`HTTP ${status ?? '?'}${titulo ? `, página «${titulo}»` : ''}`);
 }
 
 /** Traduce un fallo de WooCommerce a un mensaje claro en español. */
@@ -69,7 +72,9 @@ export function describirErrorWoo(error: any): string {
         return `La tienda respondió con una página web en lugar de datos de WooCommerce (${detalle}). Suele pasar por un firewall o plugin de seguridad que bloquea la API desde servidores externos, o porque la dirección no es la de la tienda. Permite las llamadas a /wp-json/ y revisa la URL.`;
     }
     if (status === 401 || status === 403) {
-        return 'WooCommerce rechazó las claves. Revisa que la Consumer Key y el Secret sean de lectura y escritura';
+        const motivo = data && typeof data === 'object' ? texto(data.message) : null;
+        return 'WooCommerce rechazó las claves. Revisa que la Consumer Key y el Secret sean de lectura y escritura y que su usuario sea Administrador o Gestor de la tienda'
+            + (motivo ? sinClaves(`. WooCommerce respondió: «${motivo}»`) : '');
     }
     if (status === 404) {
         return 'No se encontró la API de WooCommerce en esa dirección. Comprueba la URL y que WooCommerce esté activo (y los enlaces permanentes no estén en «Simple»)';
@@ -94,14 +99,48 @@ export function describirErrorWoo(error: any): string {
 export class WooApiService implements ChannelClient {
     readonly channel = 'woocommerce' as const;
 
+    /** Tiendas cuyo servidor borra la cabecera Authorization (sitio + clave): a ellas se les mandan las claves en la dirección. */
+    private readonly sinCabecera = new Set<string>();
+
     private cliente(auth: ChannelAuth, timeout = 20000): AxiosInstance {
         const sitio = normalizarSitioWoo(auth.site);
-        return axios.create({
+        const http = axios.create({
             baseURL: `${sitio}/wp-json/wc/v3`,
             timeout,
             auth: { username: auth.token, password: auth.secret ?? '' },
             headers: { 'User-Agent': 'Synkro-AI' },
         });
+        this.admitirSinCabecera(http, auth, `${sitio}|${auth.token}`);
+        return http;
+    }
+
+    /**
+     * Algunos hostings borran la cabecera Authorization y WooCommerce rechaza claves correctas. Solo cuando responde 401 se repite
+     * la llamada UNA vez con las claves en la dirección (vía admitida por WooCommerce con https); si así funciona, se recuerda.
+     * Un 401 significa que no se hizo nada, así que repetir también es seguro al crear o modificar.
+     */
+    private admitirSinCabecera(http: AxiosInstance, auth: ChannelAuth, tienda: string): void {
+        if (!http.interceptors) return; // clientes simulados en pruebas
+        http.interceptors.request.use((config: any) => {
+            if (config.porDireccion || this.sinCabecera.has(tienda)) {
+                config.porDireccion = true;
+                delete config.auth;
+                config.params = { ...(config.params ?? {}), consumer_key: auth.token, consumer_secret: auth.secret ?? '' };
+            }
+            return config;
+        });
+        http.interceptors.response.use(
+            (res: any) => {
+                if (res.config?.porDireccion) this.sinCabecera.add(tienda);
+                return res;
+            },
+            (error: any) => {
+                const config = error?.config;
+                if (error?.response?.status !== 401 || !config || config.porDireccion) return Promise.reject(error);
+                config.porDireccion = true;
+                return http.request(config);
+            },
+        );
     }
 
     /** Ejecuta una llamada y convierte cualquier fallo en un mensaje claro. */
