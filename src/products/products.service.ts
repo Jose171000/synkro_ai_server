@@ -24,6 +24,7 @@ import { RipleyMarcasService } from '../sync/ripley/ripley-marcas.service';
 import { huellaDeFotos } from '../ai/vision-fotos';
 import { CampoGeneral, marcarComoIA } from '../sync/origen-de-datos';
 import { sinOpcionesDeVariantes } from './titulos-de-variante';
+import { upcDelProducto } from './upc';
 
 /**
  * Dónde debe ser único un SKU: dentro de una tienda. Un producto que todavía no tiene tienda (los de antes de las tiendas)
@@ -915,6 +916,16 @@ export class ProductsService {
                 color: actuales.color || vision.color || undefined,
                 vision,
             };
+        }
+
+        // Código de barras (UPC/EAN), como el SKU: se busca para todos los productos (solo se muestra al ir a Intercorp, que lo exige).
+        // Si no tiene uno, el leído en las fotos o el escrito en sus textos, siempre con dígito de control válido.
+        {
+            const actuales = (product.aiAttributes as any) || {};
+            if (!String(actuales.ean ?? '').trim() && !String(actuales.gtin ?? '').trim()) {
+                const hallado = upcDelProducto(actuales, [product.name, product.description, product.aiTitle, product.aiDescription]);
+                if (hallado) product.aiAttributes = { ...actuales, ean: hallado.codigo, ean_origen: hallado.origen } as any;
+            }
         }
 
         if (aiContent?.categorizedAs) {

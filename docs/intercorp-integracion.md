@@ -192,6 +192,17 @@ logos de la competencia…) y la sube a `POST https://us-central1-pe-gcp-marketp
 
 Stock de un SKU (visto ahora): `PUT {main}/sku/inventories/{skuId}` con `{ totalQuantity }`. Precio: `PUT {main}/sku/{skuId}/prices`.
 
+### Código de barras / UPC (2026-12-09)
+
+- `src/products/upc.ts`: se guarda en `aiAttributes.ean` con su origen en `ean_origen` (usuario, foto, texto, importado, generado).
+  Se busca para TODOS los productos al crear o regenerar con IA (`applyAiContent`), como el SKU: el leído en las fotos
+  (`vision.barcode`, solo con dígito de control GS1 válido) o el escrito en sus textos (mismo control; gana el precedido de
+  EAN/UPC/código de barras). Solo se muestra cuando el producto va a Intercorp.
+- Único por tienda (EAN o GTIN): la vista previa lo marca como error y `PUT /sync/intercorp/products/:id/upc` no lo guarda. Vacío = Synkro
+  lo busca o lo crea.
+- Los que crea Synkro: `29` + secuencia global `upc_interno_seq` + dígito de control. El prefijo 2 es el rango que GS1 reserva para uso
+  interno: ningún producto real del mundo lo usa. Se crea al publicar; si Intercorp lo rechazara por repetido, se reintenta una vez.
+
 ### Envío de stock (2026-12-06), sin probar con la cuenta real
 
 - `IntercorpApiService.setInventory`: lee `GET {main}/products/{externalId}` (tiene que ser el producto enlazado y tener un solo SKU) y

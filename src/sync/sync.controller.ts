@@ -43,7 +43,7 @@ import { ListingActionsService } from './listing-actions.service';
 import { DuplicatesActionDto } from './dto/duplicates-action.dto';
 import { FalabellaVariantImportService } from './falabella-variant-import.service';
 import { ManualVariantGroupDto } from './dto/manual-variant-group.dto';
-import { ImportFalabellaDto } from './dto/import-falabella.dto';
+import { GuardarUpcDto, ImportFalabellaDto } from './dto/import-falabella.dto';
 import { SugerirColoresDto } from './dto/sugerir-colores.dto';
 import { ResendStockMasivoDto } from './dto/resend-stock-masivo.dto';
 import { ReenviarErroresDto } from './dto/reenviar-errores.dto';
@@ -378,6 +378,15 @@ export class SyncController {
     @ApiQuery({ name: 'connectionId', required: false })
     intercorpPublishPreview(@Param('id') id: string, @Req() req, @Query('connectionId') connectionId?: string) {
         return this.intercorpPublicacion.vistaPrevia(scopeOf(req), id, connectionId);
+    }
+
+    @Put('intercorp/products/:id/upc')
+    @ApiBearerAuth()
+    @UseGuards(JwtAuthGuard, SectionAccessGuard, StoreAccessGuard)
+    @RequirePermission('canales.publicar')
+    @ApiOperation({ summary: 'Escribir o borrar el código de barras (UPC/EAN) que se envía a Intercorp', description: 'Tiene que ser único en la tienda. Vacío = Synkro lo busca en las fotos y textos o lo crea al publicar. No escribe en Intercorp.' })
+    intercorpGuardarUpc(@Param('id') id: string, @Body() dto: GuardarUpcDto, @Req() req) {
+        return this.intercorpPublicacion.guardarUpc(scopeOf(req), id, dto?.upc ?? null);
     }
 
     @Post('intercorp/products/:id/publish')

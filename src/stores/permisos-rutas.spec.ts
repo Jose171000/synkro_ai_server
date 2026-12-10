@@ -201,6 +201,7 @@ const TABLA: Record<string, string> = {
     'Sync GET /sync/orders': 'ventas.ver',
     'Sync GET /sync/orders/export': 'ventas.descargar',
     'Sync GET /sync/orders/manual/products': 'ventas.registrar',
+    'Sync PUT /sync/intercorp/products/:id/upc': 'canales.publicar',
     'Sync PUT /sync/orders/manual/:id': 'ventas.registrar',
     'Sync DELETE /sync/orders/manual/:id': 'ventas.registrar',
     'Sync GET /sync/orders/manual/template': 'ventas.registrar',

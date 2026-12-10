@@ -1,4 +1,4 @@
-import { ApiProperty } from '@nestjs/swagger';
+import { ApiProperty, ApiPropertyOptional } from '@nestjs/swagger';
 import { Type } from 'class-transformer';
 import { ArrayMaxSize, IsArray, IsIn, IsOptional, IsString, MaxLength, ValidateNested } from 'class-validator';
 import { ManualVariantGroupDto } from './manual-variant-group.dto';
@@ -43,4 +43,12 @@ export class ImportFalabellaDto {
     @ValidateNested({ each: true })
     @Type(() => RelacionIntercorpDto)
     relacionesIntercorp?: RelacionIntercorpDto[];
+}
+
+export class GuardarUpcDto {
+    @ApiPropertyOptional({ description: 'Código de barras (8 a 14 números). Vacío o null para que Synkro lo busque o lo cree.' })
+    @IsOptional()
+    @IsString()
+    @MaxLength(40)
+    upc?: string | null;
 }

@@ -2,6 +2,7 @@ import { Injectable, Logger } from '@nestjs/common';
 import OpenAI from 'openai';
 import { conUsoIa, medirUso } from './uso-ia/uso-ia';
 import { normalizar } from '../products/variantes';
+import { esCodigoGs1 } from '../products/upc';
 
 /** Lo que la IA puede ver en las fotos de un producto. */
 export interface ProductVision {
@@ -22,6 +23,8 @@ export interface ProductVision {
     attributes: Record<string, string>;
     /** 0 a 1: qué tan segura está la IA de lo que identificó. */
     confidence: number;
+    /** Los números del código de barras del empaque, si se leen completos y su dígito de control es correcto. */
+    barcode?: string | null;
 }
 
 export const MAX_IMAGES = 4;
@@ -44,6 +47,7 @@ const FORMATO = `Devuelve exactamente este JSON:
   "gender": "string o null",
   "keywords": ["string"],
   "attributes": { "nombre del dato": "valor" },
+  "barcode": "string o null (los números impresos debajo del código de barras, solo si se leen TODOS con claridad; si falta o no se distingue uno, null)",
   "confidence": 0.0
 }`;
 
@@ -75,6 +79,8 @@ export function normalizarVision(crudo: any): ProductVision | null {
         keywords: Array.isArray(crudo.keywords) ? crudo.keywords.map(texto).filter(Boolean) as string[] : [],
         attributes,
         confidence: Number.isFinite(confianza) ? Math.min(Math.max(confianza, 0), 1) : 0,
+        // Un número mal leído casi nunca cumple el dígito de control: así no se guarda uno inventado o incompleto.
+        barcode: (() => { const c = String(crudo.barcode ?? '').replace(/[\s-]/g, ''); return esCodigoGs1(c) ? c : null; })(),
     };
 }
 

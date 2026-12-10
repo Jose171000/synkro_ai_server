@@ -445,7 +445,7 @@ export class EcommerceSyncService implements OnModuleInit {
             }
             // Intercorp: el UPC queda como EAN del producto (si no tenía uno), que es lo que se usa para enlazarlo y para publicarlo.
             if (marketplace === 'intercorp' && fila.upc && !String(((product.aiAttributes as any) ?? {}).ean ?? '').trim()) {
-                product.aiAttributes = { ...((product.aiAttributes as any) ?? {}), ean: fila.upc } as any;
+                product.aiAttributes = { ...((product.aiAttributes as any) ?? {}), ean: fila.upc, ean_origen: 'importado' } as any;
                 product = await this.products.save(product);
             }
             await this.guardarEnlace(connection, product, fila);
