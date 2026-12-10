@@ -285,8 +285,11 @@ export class AuthService {
     };
   }
 
-  async resetPassword(token: string, newPassword: string) {
-    const resetEntity = await this.passwordResetRepository.findOne({
+  /** El enlace sirve si no se usó, no venció y ningún otro cambio lo anuló. */
+  private async enlaceVigente(token: string) {
+    // Con un token vacío TypeORM ignoraría la condición y devolvería cualquier enlace pendiente.
+    if (!token) return null;
+    return this.passwordResetRepository.findOne({
       where: {
         token,
         isUsed: false,
@@ -294,18 +297,38 @@ export class AuthService {
       },
       relations: ['user'],
     });
+  }
 
+  /** Para que la pantalla avise al abrirse, sin gastar el enlace. */
+  async checkResetToken(token: string) {
+    return { valid: !!(await this.enlaceVigente(token)) };
+  }
+
+  async resetPassword(token: string, newPassword: string) {
+    const noSirve = 'Este enlace ya no sirve: se usó, venció o se reemplazó. Pide uno nuevo.';
+    const resetEntity = await this.enlaceVigente(token);
     if (!resetEntity) {
-      throw new BadRequestException('Token inválido o expirado');
+      throw new BadRequestException(noSirve);
     }
 
     const hashedPassword = await bcrypt.hash(newPassword, 12);
 
-    await this.userService.updatePassword(resetEntity.user.id, hashedPassword);
+    // Se toma el enlace antes de cambiar nada: de dos envíos a la vez, solo uno lo consigue.
+    const tomado = await this.passwordResetRepository.update(
+      { id: resetEntity.id, isUsed: false },
+      { isUsed: true },
+    );
+    if (!tomado.affected) {
+      throw new BadRequestException(noSirve);
+    }
 
-    // Marcar token como usado
-    resetEntity.isUsed = true;
-    await this.passwordResetRepository.save(resetEntity);
+    try {
+      await this.userService.updatePassword(resetEntity.user.id, hashedPassword);
+    } catch (error) {
+      // La contraseña no se guardó: el intento no debe gastar el enlace.
+      await this.passwordResetRepository.update({ id: resetEntity.id }, { isUsed: false });
+      throw error;
+    }
 
     // Revocar todos los refresh tokens (forzar re-login)
     await this.refreshTokenRepository

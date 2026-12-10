@@ -4,6 +4,7 @@ import { Repository } from 'typeorm';
 import { User } from './entities/user.entity';
 import { UserRole } from './user-role';
 import * as bcrypt from 'bcryptjs';
+import { anularEnlacesDeContrasena } from '../auth/enlaces-de-contrasena';
 import { CreateUserDto } from './dto/create-user.dto';
 
 @Injectable()
@@ -68,6 +69,7 @@ export class UserService {
     if (!user) throw new NotFoundException('Usuario no encontrado');
     user.password = hashedPassword;
     await this.userRepository.save(user);
+    await anularEnlacesDeContrasena(this.userRepository.manager, userId);
   }
 
   async updateProfile(

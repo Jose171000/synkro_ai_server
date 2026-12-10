@@ -6,6 +6,7 @@ import { RegisterDto } from './dto/register.dto';
 import { RefreshTokenDto } from './dto/refresh-token.dto';
 import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
+import { CheckResetTokenDto } from './dto/check-reset-token.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { ChangePasswordDto } from './dto/change-password.dto';
 import { JwtAuthGuard } from 'src/common/guards/jwt-auth.guard';
@@ -77,6 +78,14 @@ export class AuthController {
             resetPasswordDto.token,
             resetPasswordDto.newPassword,
         );
+    }
+
+    // Va por POST para que el token no quede escrito en los registros del servidor
+    @Throttle({ short: { limit: 10, ttl: 60_000 }, medium: { limit: 60, ttl: 3_600_000 } })
+    @Post('reset-password/check')
+    @ApiOperation({ summary: 'Says whether a password reset link still works' })
+    checkResetToken(@Body() dto: CheckResetTokenDto) {
+        return this.authService.checkResetToken(dto.token);
     }
 
     @Get('profile')

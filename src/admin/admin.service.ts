@@ -23,6 +23,7 @@ import { StoresService } from '../stores/stores.service';
 import { eliminarTienda } from '../stores/store-removal';
 import { borrarDatosSueltosDeTienda, borrarDatosSueltosDeUsuario, pasarAlDuenoDeCadaTienda, permitirCrearTienda, personasSinOtraTienda } from '../stores/limpieza-de-cuenta';
 import { MailService } from '../mail/mail.service';
+import { anularEnlacesDeContrasena } from '../auth/enlaces-de-contrasena';
 
 @Injectable()
 export class AdminService implements OnModuleInit {
@@ -274,6 +275,7 @@ export class AdminService implements OnModuleInit {
 
         user.password = await bcrypt.hash(password, 10);
         await this.userRepository.save(user);
+        await anularEnlacesDeContrasena(this.dataSource.manager, userId);
 
         // Invalida sesiones activas: si alguien más la tenía, queda fuera
         await this.dataSource
