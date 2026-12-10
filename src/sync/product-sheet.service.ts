@@ -348,6 +348,7 @@ export class ProductSheetService {
                 isHtml: /<[a-z][\s\S]*>/i.test(String(descripcion ?? '')),
                 brand: datos.brand ?? null,
                 upc: attrs.ean ?? attrs.gtin ?? null,
+                upcOrigen: attrs.ean_origen ?? null,
                 categoryId: categoriaId,
                 categoryPath: ruta ? String(ruta).replace(/\/+$/, '').split('/').join(' › ') : null,
                 productId: enlace?.externalId ?? null,
